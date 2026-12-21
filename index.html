@@ -2628,6 +2628,7 @@ function attachReactions() {
 </script>
 <script>
 (() => {
+  const EMOJIS = ['❤️', '😂', '😮', '😢', '👍', '🔥'];
   const STICKERS = ['👋', '💖', '🤣', '😮‍💨', '🫠', '🧋'];
   const GIFS = [
     'https://media.giphy.com/media/13CoXDiaCcCoyk/giphy.gif',
@@ -2636,21 +2637,335 @@ function attachReactions() {
     'https://media.giphy.com/media/3o7abKhOpu0NwenH3O/giphy.gif'
   ];
 
-  function cleanOwnReactions() {
-    document.querySelectorAll('.wx-react-bar').forEach(bar => {
-      const box = bar.parentElement;
-      if (!box) return;
-      const boxRect = box.getBoundingClientRect();
-      const imgs = Array.from(box.querySelectorAll('img'));
-      const rightAvatar = imgs.some(img => {
-        const r = img.getBoundingClientRect();
-        return r.width > 0 && r.left > boxRect.left + boxRect.width * 0.7;
+  const REACT_KEY = 'wx_inline_reactions_v1';
+  const reactStore = JSON.parse(localStorage.getItem(REACT_KEY) || '{}');
+  let selectedGroupChatId = null;
+
+  function saveReactStore() {
+    localStorage.setItem(REACT_KEY, JSON.stringify(reactStore));
+  }
+
+  function getActiveChatId() {
+    return selectedGroupChatId || window.activeChatId || window.state?.activeChatId || 'default_chat';
+  }
+
+  function getGroupList() {
+    return window.wxExt?.state?.groups || [];
+  }
+
+  function getGroupById(id) {
+    return getGroupList().find(g => g.id === id) || null;
+  }
+
+  function injectLeftSidebarGroupButton() {
+    const nav = document.querySelector('nav') || document.querySelector('aside') || document.querySelector('.w-14, .w-16');
+    if (!nav || document.getElementById('wx-left-group-btn')) return;
+
+    const btn = document.createElement('button');
+    btn.id = 'wx-left-group-btn';
+    btn.type = 'button';
+    btn.title = 'Tạo nhóm trò chuyện';
+    btn.innerHTML = '👥';
+    btn.style.cssText = 'width:38px;height:38px;border-radius:10px;border:1px solid rgba(255,255,255,.16);background:rgba(255,255,255,.08);color:#fff;font-size:16px;cursor:pointer;display:flex;align-items:center;justify-content:center;margin:4px auto;';
+    btn.onclick = openGroupModal;
+
+    const bottomMenu = nav.querySelector('button:last-of-type');
+    if (bottomMenu && bottomMenu.parentElement) {
+      bottomMenu.parentElement.insertBefore(btn, bottomMenu);
+    } else {
+      nav.appendChild(btn);
+    }
+  }
+
+  function openGroupModal() {
+    document.getElementById('wx-group-modal')?.remove();
+    const friends = window.state?.friends || [];
+    if (friends.length < 2) {
+      alert('Cần ít nhất 2 nhân vật trong danh bạ để tạo nhóm.');
+      return;
+    }
+
+    const backdrop = document.createElement('div');
+    backdrop.id = 'wx-group-modal';
+    backdrop.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,.45);display:flex;align-items:center;justify-content:center;z-index:9999;padding:16px;';
+
+    const box = document.createElement('div');
+    box.style.cssText = 'width:100%;max-width:380px;background:#fff;border-radius:12px;padding:18px;box-shadow:0 16px 40px rgba(0,0,0,.22);';
+    box.innerHTML = `
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;">
+        <strong style="font-size:15px;color:#111827;">Tạo nhóm trò chuyện</strong>
+        <button type="button" id="wx-gm-close" style="background:none;border:none;font-size:18px;cursor:pointer;color:#6b7280;">×</button>
+      </div>
+      <input id="wx-gm-name" type="text" placeholder="Tên nhóm (VD: Hội trà sữa)" style="width:100%;box-sizing:border-box;padding:8px 10px;border:1px solid #d1d5db;border-radius:8px;margin-bottom:12px;font-size:13px;" />
+      <div id="wx-gm-list" style="max-height:220px;overflow:auto;border:1px solid #e5e7eb;border-radius:8px;padding:6px;display:flex;flex-direction:column;gap:4px;"></div>
+      <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:14px;">
+        <button type="button" id="wx-gm-cancel" style="padding:7px 12px;border-radius:8px;border:1px solid #d1d5db;background:#fff;cursor:pointer;font-size:13px;">Hủy</button>
+        <button type="button" id="wx-gm-submit" style="padding:7px 14px;border-radius:8px;border:none;background:#07c160;color:#fff;cursor:pointer;font-size:13px;font-weight:600;">Tạo nhóm</button>
+      </div>
+    `;
+
+    const listEl = box.querySelector('#wx-gm-list');
+    friends.forEach((f, idx) => {
+      const row = document.createElement('label');
+      row.style.cssText = 'display:flex;align-items:center;gap:8px;padding:6px 8px;border-radius:6px;cursor:pointer;font-size:13px;';
+      row.innerHTML = `<input type="checkbox" value="${f.id}" ${idx < 2 ? 'checked' : ''} style="accent-color:#07c160;" /><span>${f.name}</span>`;
+      listEl.appendChild(row);
+    });
+
+    const close = () => backdrop.remove();
+    box.querySelector('#wx-gm-close').onclick = close;
+    box.querySelector('#wx-gm-cancel').onclick = close;
+    backdrop.onclick = (e) => { if (e.target === backdrop) close(); };
+
+    box.querySelector('#wx-gm-submit').onclick = () => {
+      const name = box.querySelector('#wx-gm-name').value.trim() || 'Nhóm mới';
+      const ids = Array.from(listEl.querySelectorAll('input:checked')).map(i => i.value);
+      if (ids.length < 2) {
+        alert('Hãy chọn ít nhất 2 người.');
+        return;
+      }
+      const group = window.wxExt?.createGroupChat?.(name, ids);
+      if (group) {
+        selectedGroupChatId = group.id;
+        window.activeChatId = group.id;
+        if (window.state) {
+          window.state.activeChatId = group.id;
+          window.state.chats[group.id] = window.state.chats[group.id] || [];
+        }
+      }
+      close();
+      window.renderChatList?.();
+      window.renderActiveChat?.();
+      syncAll();
+    };
+
+    backdrop.appendChild(box);
+    document.body.appendChild(backdrop);
+  }
+
+  function findChatHeaderNameTarget() {
+    const view = document.getElementById('view-chat') || document.body;
+    const candidates = Array.from(view.querySelectorAll('header h1, header h2, header h3, header span, header div, .border-b h1, .border-b h2, .border-b span'));
+    for (const el of candidates) {
+      if (el.closest('#wx-inline-chat-controls')) continue;
+      const txt = (el.textContent || '').trim();
+      const rect = el.getBoundingClientRect();
+      if (!txt || txt.length > 40 || rect.width < 40 || rect.height < 16 || rect.height > 60) continue;
+      if (/nhấp nhẹ|đang trực tuyến|tìm kiếm|gửi/i.test(txt)) continue;
+      if (el.children.length === 0 || el.querySelector('span, strong')) return el;
+    }
+    return null;
+  }
+
+  function openChatStyleModal() {
+    const chatId = getActiveChatId();
+    if (!chatId || !window.wxExt) return;
+    document.getElementById('wx-style-modal')?.remove();
+
+    const meta = window.wxExt.getChatMeta(chatId);
+    const themes = window.wxExt.themes || {};
+    const group = getGroupById(chatId);
+    const friend = (window.state?.friends || []).find(f => f.id === chatId);
+    const title = group ? group.name : (friend?.name || 'Cuộc trò chuyện');
+
+    const backdrop = document.createElement('div');
+    backdrop.id = 'wx-style-modal';
+    backdrop.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,.45);display:flex;align-items:center;justify-content:center;z-index:9999;padding:16px;';
+
+    const themeOptions = Object.entries(themes)
+      .map(([key, t]) => `<option value="${key}" ${meta.theme === key ? 'selected' : ''}>${t.label}</option>`)
+      .join('');
+
+    backdrop.innerHTML = `
+      <div style="width:100%;max-width:360px;background:#fff;border-radius:12px;padding:18px;box-shadow:0 16px 40px rgba(0,0,0,.22);">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;">
+          <strong style="font-size:15px;color:#111827;">Biệt danh & nền · ${title}</strong>
+          <button type="button" id="wx-sm-close" style="background:none;border:none;font-size:18px;cursor:pointer;color:#6b7280;">×</button>
+        </div>
+        <input id="wx-sm-nick" type="text" value="${meta.nicknames?.[chatId] || ''}" placeholder="Biệt danh hiển thị" style="width:100%;box-sizing:border-box;padding:8px 10px;border:1px solid #d1d5db;border-radius:8px;margin-bottom:10px;font-size:13px;" />
+        <select id="wx-sm-theme" style="width:100%;box-sizing:border-box;padding:8px 10px;border:1px solid #d1d5db;border-radius:8px;margin-bottom:10px;font-size:13px;">${themeOptions}</select>
+        <input id="wx-sm-bg" type="text" value="${meta.bgImage || ''}" placeholder="Link ảnh nền (URL)" style="width:100%;box-sizing:border-box;padding:8px 10px;border:1px solid #d1d5db;border-radius:8px;margin-bottom:14px;font-size:13px;" />
+        <div style="display:flex;justify-content:flex-end;gap:8px;">
+          <button type="button" id="wx-sm-cancel" style="padding:7px 12px;border-radius:8px;border:1px solid #d1d5db;background:#fff;cursor:pointer;font-size:13px;">Hủy</button>
+          <button type="button" id="wx-sm-save" style="padding:7px 14px;border-radius:8px;border:none;background:#07c160;color:#fff;cursor:pointer;font-size:13px;font-weight:600;">Lưu</button>
+        </div>
+      </div>
+    `;
+
+    const close = () => backdrop.remove();
+    backdrop.querySelector('#wx-sm-close').onclick = close;
+    backdrop.querySelector('#wx-sm-cancel').onclick = close;
+    backdrop.onclick = (e) => { if (e.target === backdrop) close(); };
+
+    backdrop.querySelector('#wx-sm-save').onclick = () => {
+      const nick = backdrop.querySelector('#wx-sm-nick').value.trim();
+      const theme = backdrop.querySelector('#wx-sm-theme').value;
+      const bgUrl = backdrop.querySelector('#wx-sm-bg').value.trim();
+      window.wxExt.setNickname(chatId, chatId, nick);
+      window.wxExt.setTheme(chatId, theme, bgUrl, 0.15);
+      close();
+      syncAll();
+    };
+
+    document.body.appendChild(backdrop);
+  }
+
+  function injectHeaderInlineControls() {
+    const nameEl = findChatHeaderNameTarget();
+    if (!nameEl || !nameEl.parentElement) return;
+
+    const chatId = getActiveChatId();
+    const meta = chatId && window.wxExt ? window.wxExt.getChatMeta(chatId) : null;
+    if (meta?.nicknames?.[chatId]) {
+      nameEl.textContent = meta.nicknames[chatId];
+    }
+
+    let wrap = document.getElementById('wx-inline-chat-controls');
+    if (!wrap) {
+      wrap = document.createElement('span');
+      wrap.id = 'wx-inline-chat-controls';
+      wrap.style.cssText = 'display:inline-flex;align-items:center;gap:6px;margin-left:8px;vertical-align:middle;';
+
+      const btnStyle = document.createElement('button');
+      btnStyle.type = 'button';
+      btnStyle.textContent = 'Biệt danh & nền';
+      btnStyle.style.cssText = 'font-size:11px;padding:2px 8px;border-radius:999px;border:1px solid #d1d5db;background:#f9fafb;color:#374151;cursor:pointer;';
+      btnStyle.onclick = (e) => { e.stopPropagation(); openChatStyleModal(); };
+
+      const btnDelay = document.createElement('button');
+      btnDelay.id = 'wx-inline-delay-btn';
+      btnDelay.type = 'button';
+      btnDelay.style.cssText = 'font-size:11px;padding:2px 8px;border-radius:999px;border:1px solid #d1d5db;cursor:pointer;';
+      btnDelay.onclick = (e) => {
+        e.stopPropagation();
+        const next = !Boolean(window.wxExt?.state?.fastTestMode);
+        window.wxExt?.toggleFastTestMode?.(next);
+        syncDelayButtonLabel();
+      };
+
+      wrap.append(btnStyle, btnDelay);
+    }
+
+    if (nameEl.nextSibling !== wrap) {
+      nameEl.parentElement.insertBefore(wrap, nameEl.nextSibling);
+    }
+    syncDelayButtonLabel();
+  }
+
+  function syncDelayButtonLabel() {
+    const btn = document.getElementById('wx-inline-delay-btn');
+    if (!btn) return;
+    const fast = Boolean(window.wxExt?.state?.fastTestMode);
+    btn.textContent = fast ? 'Rep nhanh: BẬT' : 'Rep trễ 1-2p';
+    btn.style.background = fast ? '#fef3c7' : '#f9fafb';
+    btn.style.color = fast ? '#92400e' : '#374151';
+  }
+
+  function findChatMessagesContainer() {
+    const view = document.getElementById('view-chat') || document.body;
+    const candidates = Array.from(view.querySelectorAll('div, main, section'));
+    let best = null;
+    let bestScore = 0;
+
+    for (const el of candidates) {
+      if (el.id === 'wx-inline-chat-controls' || el.closest('#wx-inline-chat-controls')) continue;
+      const children = Array.from(el.children || []);
+      if (children.length < 2) continue;
+      const score = children.filter(ch => {
+        const r = ch.getBoundingClientRect();
+        const txt = (ch.innerText || '').trim();
+        return r.height >= 36 && r.width > 160 && txt.length > 0 && !txt.includes('Nhập tin nhắn...');
+      }).length;
+      if (score >= 2 && score > bestScore) {
+        bestScore = score;
+        best = el;
+      }
+    }
+    return best;
+  }
+
+  function isMineRow(row) {
+    if (row.className && /justify-end|flex-row-reverse|self-end/.test(row.className)) return true;
+    if (row.querySelector('[class*="justify-end"]')) return true;
+    const green = Array.from(row.querySelectorAll('div, span')).some(el => {
+      const bg = getComputedStyle(el).backgroundColor;
+      return bg.includes('149, 236, 105') || bg.includes('7, 193, 96') || bg.includes('169, 234, 122');
+    });
+    if (green) return true;
+    const rr = row.getBoundingClientRect();
+    return Array.from(row.querySelectorAll('img')).some(img => {
+      const ir = img.getBoundingClientRect();
+      return ir.width > 0 && ir.left > rr.left + rr.width * 0.7;
+    });
+  }
+
+  function attachReactions() {
+    const container = findChatMessagesContainer();
+    if (!container) return;
+
+    const chatKey = getActiveChatId();
+    reactStore[chatKey] = reactStore[chatKey] || {};
+
+    const rows = Array.from(container.children).filter(row => {
+      const r = row.getBoundingClientRect();
+      const txt = (row.innerText || '').trim();
+      return r.height >= 36 && r.width > 160 && txt.length > 0 && !txt.includes('Nhập tin nhắn...');
+    });
+
+    rows.forEach((row, idx) => {
+      const oldBar = row.querySelector('.wx-react-bar');
+      if (isMineRow(row)) {
+        if (oldBar) oldBar.remove();
+        return;
+      }
+      if (oldBar) return;
+
+      const msgKey = row.dataset.msgId || `idx_${idx}`;
+      const currentList = reactStore[chatKey][msgKey] || [];
+
+      const bar = document.createElement('div');
+      bar.className = 'wx-react-bar';
+      bar.style.cssText = 'display:flex;gap:4px;align-items:center;flex-wrap:wrap;margin-top:6px;padding:0 6px;flex-basis:100%;width:100%;order:99;justify-content:flex-start;transition:opacity 0.18s ease;';
+      bar.style.opacity = currentList.length ? '1' : '0.15';
+
+      if (currentList.length) {
+        const pill = document.createElement('span');
+        pill.textContent = currentList.join(' ');
+        pill.style.cssText = 'font-size:12px;background:#fff;border:1px solid #d1d5db;border-radius:999px;padding:1px 7px;';
+        bar.appendChild(pill);
+      }
+
+      EMOJIS.forEach(em => {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.textContent = em;
+        const active = currentList.includes(em);
+        btn.style.cssText = `font-size:12px;line-height:1;padding:2px 6px;border-radius:999px;cursor:pointer;border:1px solid ${active ? '#07c160' : '#e5e7eb'};background:${active ? '#e8f9f0' : 'rgba(255,255,255,.92)'};`;
+        btn.onclick = (e) => {
+          e.stopPropagation();
+          const set = new Set(reactStore[chatKey][msgKey] || []);
+          if (set.has(em)) set.delete(em);
+          else set.add(em);
+          reactStore[chatKey][msgKey] = Array.from(set);
+          saveReactStore();
+          container.querySelectorAll('.wx-react-bar').forEach(b => b.remove());
+          attachReactions();
+        };
+        bar.appendChild(btn);
       });
-      const greenBubble = Array.from(box.querySelectorAll('div, span')).some(el => {
-        const bg = getComputedStyle(el).backgroundColor;
-        return bg.includes('149, 236, 105') || bg.includes('7, 193, 96') || bg.includes('169, 234, 122');
-      });
-      if (rightAvatar || greenBubble) bar.remove();
+
+      const rowDisplay = getComputedStyle(row).display;
+      if (rowDisplay.includes('flex') && !getComputedStyle(row).flexDirection.includes('column')) {
+        row.style.flexWrap = 'wrap';
+      }
+
+      row.onmouseenter = () => { bar.style.opacity = '1'; };
+      row.onmouseleave = () => {
+        const updatedList = reactStore[chatKey][msgKey] || [];
+        bar.style.opacity = updatedList.length ? '1' : '0.15';
+      };
+
+      row.appendChild(bar);
     });
   }
 
@@ -2671,12 +2986,12 @@ function attachReactions() {
     chatArea.scrollTop = chatArea.scrollHeight;
   }
 
-  function openPicker(btn) {
+  function openMediaPicker(btn) {
     document.getElementById('wx-media-picker')?.remove();
     const pop = document.createElement('div');
     pop.id = 'wx-media-picker';
     const r = btn.getBoundingClientRect();
-    pop.style.cssText = `position:fixed;left:${Math.max(12, r.left - 120)}px;bottom:${window.innerHeight - r.top + 8}px;width:300px;background:#fff;border:1px solid #d1d5db;border-radius:12px;padding:10px;box-shadow:0 14px 32px rgba(0,0,0,.2);z-index:99999;`;
+    pop.style.cssText = `position:fixed;left:${Math.max(12, r.left)}px;bottom:${window.innerHeight - r.top + 8}px;width:300px;background:#fff;border:1px solid #d1d5db;border-radius:12px;padding:10px;box-shadow:0 14px 32px rgba(0,0,0,.2);z-index:99999;`;
 
     pop.innerHTML = `
       <div style="font-size:12px;font-weight:700;color:#111827;margin-bottom:6px;">Sticker</div>
@@ -2728,24 +3043,58 @@ function attachReactions() {
     }, 0);
   }
 
-  function ensureMediaButton() {
-    if (document.getElementById('wx-media-btn')) return;
+  function injectMediaButtonInToolbar() {
+    if (document.getElementById('wx-inline-media-btn')) return;
+
+    document.getElementById('wx-media-btn')?.remove();
+
+    const inputEl = document.querySelector('textarea, [contenteditable="true"]');
+    if (!inputEl) return;
+
+    let toolbar = null;
+    let cur = inputEl.parentElement;
+    for (let i = 0; i < 4 && cur; i++) {
+      const prev = cur.previousElementSibling;
+      if (prev && prev.querySelectorAll('button, svg').length >= 2) {
+        toolbar = prev;
+        break;
+      }
+      const row = Array.from(cur.children).find(ch => ch !== inputEl && ch.querySelectorAll('button, svg').length >= 2 && ch.getBoundingClientRect().height < 64);
+      if (row) {
+        toolbar = row;
+        break;
+      }
+      cur = cur.parentElement;
+    }
+    if (!toolbar) return;
+
     const btn = document.createElement('button');
-    btn.id = 'wx-media-btn';
+    btn.id = 'wx-inline-media-btn';
     btn.type = 'button';
     btn.textContent = 'GIF / Sticker';
-    btn.style.cssText = 'position:fixed;right:118px;bottom:18px;z-index:9998;padding:6px 10px;border-radius:8px;border:1px solid #d1d5db;background:#fff;color:#111827;font-size:12px;font-weight:600;box-shadow:0 4px 12px rgba(0,0,0,.1);cursor:pointer;';
-    btn.onclick = (e) => { e.stopPropagation(); openPicker(btn); };
-    document.body.appendChild(btn);
+    btn.title = 'Gửi Sticker / GIF';
+    btn.style.cssText = 'margin-left:6px;padding:2px 8px;border-radius:6px;border:1px solid #d1d5db;background:#f9fafb;color:#374151;font-size:11px;font-weight:700;cursor:pointer;line-height:1.4;';
+    btn.onclick = (e) => {
+      e.stopPropagation();
+      openMediaPicker(btn);
+    };
+    toolbar.appendChild(btn);
   }
 
-  const run = () => {
-    cleanOwnReactions();
-    ensureMediaButton();
-  };
-  new MutationObserver(run).observe(document.body, { childList: true, subtree: true });
-  setInterval(run, 800);
-  run();
+  function syncAll() {
+    injectLeftSidebarGroupButton();
+    injectHeaderInlineControls();
+    attachReactions();
+    injectMediaButtonInToolbar();
+  }
+
+  const mo = new MutationObserver(() => {
+    clearTimeout(mo._t);
+    mo._t = setTimeout(syncAll, 120);
+  });
+  mo.observe(document.body, { childList: true, subtree: true });
+  window.addEventListener('load', () => setTimeout(syncAll, 250));
+  setInterval(syncAll, 1000);
 })();
 </script>
 </body>
