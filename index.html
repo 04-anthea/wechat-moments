@@ -2439,7 +2439,7 @@ QUY TẮC BẮT BUỘC:
       const msgs = window.state?.chats?.[g.id];
     const lastMsg = Array.isArray(msgs) ? msgs[msgs.length - 1] : null;
       row.innerHTML = `
-        <div style="width:38px;height:38px;border-radius:8px;background:#07c160;color:#fff;display:flex;align-items:center;justify-content:center;font-weight:700;font-size:13px;flex-shrink:0;">${g.memberIds.length}P</div>
+        <div style="width:38px;height:38px;border-radius:8px;background:#07c160;color:#fff;display:flex;align-items:center;justify-content:center;font-weight:700;font-size:13px;flex-shrink:0;">${(g.memberIds || []).length}P</div>
         <div style="min-width:0;flex:1;">
           <div style="font-size:13px;font-weight:600;color:#111827;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${g.name}</div>
 <div style="font-size:11px;color:#6b7280;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${String((lastMsg && lastMsg.text) || 'Nhóm chat mới').replace(/</g, '&lt;')}</div>
