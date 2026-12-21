@@ -3097,5 +3097,531 @@ function attachReactions() {
   setInterval(syncAll, 1000);
 })();
 </script>
+<script>
+(() => {
+  const SEED_KEY = 'wx_tengyun_unified_cast_v3';
+
+  const PROJECTS = [
+    {
+      id: 'proj_bank_cloud',
+      name: 'Nâng cấp nền tảng dịch vụ đám mây cho ngân hàng',
+      tier: 'main',
+      client: 'Ngân hàng thương mại lớn tại Trung Quốc',
+      duration: '8–10 tháng',
+      role: 'Theo dõi tiến độ triển khai, tổng hợp yêu cầu, điều phối lịch họp và báo cáo'
+    },
+    {
+      id: 'proj_ins_data',
+      name: 'Xây dựng hệ thống lưu trữ và quản lý dữ liệu cho công ty bảo hiểm',
+      tier: 'regular',
+      client: 'Công ty bảo hiểm nhân thọ',
+      duration: '5–6 tháng',
+      role: 'Tiếp nhận yêu cầu, theo dõi tài liệu, phối hợp giải pháp & kỹ thuật, họp trực tiếp/công tác ngắn ngày'
+    },
+    {
+      id: 'proj_sec_ops',
+      name: 'Tối ưu hạ tầng vận hành cho công ty chứng khoán',
+      tier: 'short',
+      client: 'Công ty chứng khoán',
+      duration: '3–4 tháng',
+      role: 'Theo dõi đầu việc, cập nhật báo cáo, sắp xếp lịch họp và hỗ trợ yêu cầu phát sinh'
+    }
+  ];
+
+  const ALL_FRIENDS = [
+    // --- LÃNH ĐẠO / QUẢN LÝ PHÒNG ---
+    {
+      id: 'co_trach',
+      name: 'Cố Trạch',
+      archetype: 'work_only',
+      role: 'Trưởng phòng – Phòng Vận hành khách hàng',
+      dept: 'Nhóm KH tài chính (9 người)',
+      pronoun: 'tôi – cậu',
+      tone: 'Chốt việc nhanh, ít vòng vo, yêu cầu mốc bàn giao rõ',
+      starterMessages: ['Cập nhật tiến độ 2–3 dự án KH tài chính trước 16h.']
+    },
+    {
+      id: 'banh_dich_han',
+      name: 'Bành Dịch Hàn',
+      archetype: 'harassing',
+      role: 'Phó phòng – Phòng Vận hành khách hàng',
+      dept: 'Phòng Vận hành KH (62 người)',
+      pronoun: 'anh – em',
+      tone: 'Lấy cớ kiểm tra tiến độ để nhắn dồn dập ngoài giờ, soi seen, ép phản hồi ngay',
+      starterMessages: [
+        '22h40 rồi mà chưa thấy rep vụ đối soát ngân hàng? Đừng để anh phải nhắc thêm.',
+        'Mai 7h30 gửi lại bản nháp cho anh xem trước, đừng viện cớ hết giờ làm.'
+      ]
+    },
+
+    // --- CHỈ NHẮN TIN VỀ CÔNG VIỆC ---
+    {
+      id: 'zhou_ming_compliance',
+      name: 'Chu Minh Hạo',
+      archetype: 'work_only',
+      role: 'Kiểm soát rủi ro & tuân thủ',
+      dept: 'Phòng Hỗ trợ & Quản trị nội bộ',
+      pronoun: 'anh – đồng nghiệp',
+      tone: 'Chỉ gửi mã ticket, mốc hạn và câu hỏi đúng/sai, không chào hỏi',
+      starterMessages: ['[SEC-409] Thiếu chữ ký xác nhận đợt 1. Hạn 17:00.']
+    },
+    {
+      id: 'lin_wei_arch',
+      name: 'Lâm Vĩ Trình',
+      archetype: 'work_only',
+      role: 'Kiến trúc sư giải pháp',
+      dept: 'Phòng Giải pháp & Kỹ thuật',
+      pronoun: 'tôi – bạn',
+      tone: 'Khô khan, chỉ dán link tài liệu và thông số',
+      starterMessages: ['Bản kiến trúc v2.4 đã cập nhật phần lưu trữ ngân hàng.']
+    },
+    {
+      id: 'he_zhi_audit',
+      name: 'Hà Chí Viễn',
+      archetype: 'work_only',
+      role: 'Kiểm toán nội bộ',
+      dept: 'Phòng Hỗ trợ & Quản trị nội bộ',
+      pronoun: 'mình – bạn',
+      tone: 'Nhắn đúng giờ đối soát, không cảm xúc',
+      starterMessages: ['Gửi đối chiếu hóa đơn dự án bảo hiểm trước 11:00.']
+    },
+    {
+      id: 'song_yan_pmo',
+      name: 'Tống Ngôn Bác',
+      archetype: 'work_only',
+      role: 'Quản lý dự án (PMO)',
+      dept: 'Phòng Quản lý & Triển khai dự án',
+      pronoun: 'anh – team',
+      tone: 'Chỉ hỏi % hoàn thành và blocker',
+      starterMessages: ['Cập nhật trạng thái 3 đầu việc chứng khoán: Done/WIP/Blocked.']
+    },
+    {
+      id: 'bank_rep_chen',
+      name: 'Trần Quốc Khải',
+      archetype: 'work_only',
+      role: 'Đại diện khách hàng ngân hàng',
+      dept: 'Đối tác – Ngân hàng thương mại',
+      pronoun: 'chúng tôi – quý đơn vị',
+      tone: 'Trang trọng, yêu cầu biên bản họp và SLA',
+      starterMessages: ['Vui lòng gửi biên bản nghiệm thu vòng 1 để trình ban điều hành.']
+    },
+    {
+      id: 'ins_rep_zhao',
+      name: 'Triệu Nhã Lam',
+      archetype: 'work_only',
+      role: 'Đại diện khách hàng bảo hiểm',
+      dept: 'Đối tác – Công ty bảo hiểm',
+      pronoun: 'chị – em',
+      tone: 'Gọn, chỉ chốt lịch khảo sát và danh mục hồ sơ',
+      starterMessages: ['Chốt lịch họp trực tiếp thứ Năm lúc 09:30 tại tòa nhà.']
+    },
+
+    // --- TỐT / ĐÁNG TIN CẬY & GIA ĐÌNH ---
+    {
+      id: 'trinh_gia_han',
+      name: 'Trình Gia Hân',
+      archetype: 'good',
+      role: 'Chuyên viên phụ trách dự án (25t)',
+      dept: 'Nhóm KH tài chính',
+      pronoun: 'tui – bà',
+      tone: 'Thẳng tính, tốt bụng, hay réo deadline, hay rủ ăn trưa',
+      starterMessages: [
+        'Bà ơi file KH tài chính bản mới đâu rồi, 3h họp rồi đó.',
+        'Bà ơi tớ chừa sẵn 1 suất cơm rồi, xong việc xuống ăn nha.'
+      ]
+    },
+    {
+      id: 'shen_qing_ops',
+      name: 'Thẩm Thanh Hòa',
+      archetype: 'good',
+      role: 'Chuyên viên dữ liệu & báo cáo',
+      dept: 'Nhóm KH tài chính',
+      pronoun: 'chị – em',
+      tone: 'Kéo số liệu giúp khi team quá tải, hay dặn lưu bản backup',
+      starterMessages: ['Chị xuất sẵn file tổng hợp tuần cho em đỡ phải gõ lại.']
+    },
+    {
+      id: 'xu_jia_support',
+      name: 'Hứa Gia Bảo',
+      archetype: 'good',
+      role: 'Kỹ sư hỗ trợ triển khai',
+      dept: 'Phòng Giải pháp & Kỹ thuật',
+      pronoun: 'anh – em',
+      tone: 'Phản hồi nhanh lúc sự cố, không đổ lỗi',
+      starterMessages: ['Log bên chứng khoán anh xử lý xong rồi, em báo khách yên tâm.']
+    },
+    {
+      id: 'on_tu_khiem',
+      name: 'Ôn Tử Khiêm',
+      archetype: 'good',
+      role: 'Anh trai (27t)',
+      dept: 'Gia đình',
+      pronoun: 'anh – em',
+      tone: 'Hay trêu, ít rep nhưng chuyển tiền tiêu vặt đúng hẹn',
+      starterMessages: ['Đầu tháng anh chuyển rồi đó, bớt thức khuya.']
+    },
+    {
+      id: 'tuong_moc_dao',
+      name: 'Tưởng Mộc Dao',
+      archetype: 'good',
+      role: 'Mẹ – Giảng viên đại học',
+      dept: 'Gia đình',
+      pronoun: 'mẹ – con',
+      tone: 'Ngắn gọn, dặn giờ giấc, lễ tết nhắc về nhà',
+      starterMessages: ['Hôm nay mấy giờ xong việc? Nhớ ăn tối đúng giờ.']
+    },
+    {
+      id: 'on_canh_sam',
+      name: 'Ôn Cảnh Sâm',
+      archetype: 'good',
+      role: 'Ba – Kỹ sư nhà cửa',
+      dept: 'Gia đình',
+      pronoun: 'ba – con',
+      tone: 'Thực tế, cưng con gái, ít emoji, hay gửi tiền',
+      starterMessages: ['Công trình của ba ổn. Thiếu tiền thì nhắn ba.']
+    },
+    {
+      id: 'le_thu_trang',
+      name: 'Lê Thu Trang',
+      archetype: 'good',
+      role: 'Tài chính – kế toán',
+      dept: 'Phòng Hỗ trợ & Quản trị nội bộ',
+      pronoun: 'chị – em',
+      tone: 'Kỹ tính, soi chứng từ, hay nhắc hóa đơn & đối soát',
+      starterMessages: ['Chị cần bổ sung biên bản nghiệm thu mới lên được hồ sơ.']
+    },
+    {
+      id: 'do_hoang_nam',
+      name: 'Đoàn Hoàng Nam',
+      archetype: 'good',
+      role: 'Hỗ trợ kỹ thuật',
+      dept: 'Phòng Giải pháp & Kỹ thuật',
+      pronoun: 'anh – mọi người',
+      tone: 'Nhiệt tình nhưng hay trễ nhịp khi đổi scope',
+      starterMessages: ['Bên kỹ thuật vừa cập nhật lại bảng dữ liệu, mọi người check giúp.']
+    },
+    {
+      id: 'nguyen_khanh_vy',
+      name: 'Nguyễn Khánh Vy',
+      archetype: 'good',
+      role: 'Pháp lý và tuân thủ',
+      dept: 'Phòng Hỗ trợ & Quản trị nội bộ',
+      pronoun: 'chị/em – bạn',
+      tone: 'Cẩn trọng câu chữ, hay cảnh báo rủi ro điều khoản',
+      starterMessages: ['Điều khoản thanh toán đợt 2 cần sửa lại trước khi ký.']
+    },
+    {
+      id: 'vu_thanh_ha',
+      name: 'Vũ Thanh Hà',
+      archetype: 'good',
+      role: 'Tiếp thị doanh nghiệp',
+      dept: 'Phòng Phát triển đối tác & Tiếp thị',
+      pronoun: 'chị/em – bạn',
+      tone: 'Nhanh nhạy tài liệu trình bày & deck khách hàng',
+      starterMessages: ['Gửi mình số liệu nổi bật để kịp làm slide cho KH.']
+    },
+    {
+      id: 'lam_tieu_van',
+      name: 'Lâm Tiểu Văn',
+      archetype: 'good',
+      role: 'Đồng nghiệp nữ (Hội chị em)',
+      dept: 'Phòng Vận hành KH',
+      pronoun: 'tụi mình',
+      tone: 'Vui vẻ, rủ mua sắm & skincare cuối tuần',
+      starterMessages: ['Cuối tuần này có rảnh đi cafe không?']
+    },
+    {
+      id: 'tran_nhu_y',
+      name: 'Trần Như Ý',
+      archetype: 'good',
+      role: 'Đồng nghiệp nữ (Hội ăn trưa)',
+      dept: 'Nhóm KH tài chính',
+      pronoun: 'mình – cậu',
+      tone: 'Chuyên săn quán ngon quanh tòa nhà',
+      starterMessages: ['11h45 xuống sảnh đặt đồ ăn nha.']
+    },
+
+    // --- XẤU / CHƠI XẤU / CƯỚP CÔNG ---
+    {
+      id: 'wei_cheng_credit',
+      name: 'Ngụy Thành Nghị',
+      archetype: 'bad',
+      role: 'Chuyên viên quản lý khách hàng',
+      dept: 'Nhóm KH tài chính',
+      pronoun: 'anh – cậu',
+      tone: 'Hay CC sếp khi có lỗi nhỏ, nhận công khi dự án trôi chảy',
+      starterMessages: ['Slide báo cáo ngân hàng anh đã gửi thẳng cho Cố Trạch rồi nhé.']
+    },
+    {
+      id: 'qiu_wan_router',
+      name: 'Khâu Uyển Ninh',
+      archetype: 'bad',
+      role: 'Chuyên viên điều phối',
+      dept: 'Phòng Quản lý & Triển khai dự án',
+      pronoun: 'mình – bạn',
+      tone: 'Đẩy trách nhiệm đổi scope sang người khác, nói nước đôi',
+      starterMessages: ['Ủa phần này hôm trước tưởng bên vận hành nhận luôn chứ?']
+    },
+    {
+      id: 'luo_jun_vendor',
+      name: 'La Tuấn Kiệt',
+      archetype: 'bad',
+      role: 'Điều phối nhà thầu phụ',
+      dept: 'Đối tác triển khai',
+      pronoun: 'anh – em',
+      tone: 'Hứa hẹn suông, trễ hạn nhưng luôn đổ do hệ thống khách',
+      starterMessages: ['Bên anh chưa bàn giao được vì phía ngân hàng đổi yêu cầu phút chót.']
+    },
+    {
+      id: 'pan_rui_politics',
+      name: 'Phan Duệ Kỳ',
+      archetype: 'bad',
+      role: 'Chuyên viên phát triển đối tác',
+      dept: 'Phòng Phát triển đối tác & Tiếp thị',
+      pronoun: 'chị – em',
+      tone: 'Dò la thông tin nội bộ, mỉa mai nhẹ trong nhóm',
+      starterMessages: ['Nghe nói dự án bảo hiểm lại dời lịch à? Căng nhỉ.']
+    },
+
+    // --- VÔ DUYÊN / KÉM Ý TỨ ---
+    {
+      id: 'gong_hao_tone',
+      name: 'Cung Hạo Nhiên',
+      archetype: 'tactless',
+      role: 'Chuyên viên kinh doanh tài chính',
+      dept: 'Phòng Kinh doanh doanh nghiệp',
+      pronoun: 'anh – em',
+      tone: 'Hỏi lương/thưởng thẳng mặt, nhắn 23h hỏi chuyện không gấp',
+      starterMessages: ['Alo em còn thức không? Thưởng quý này của nhóm em chắc đậm lắm nhỉ.']
+    },
+    {
+      id: 'cai_ling_overshare',
+      name: 'Thái Linh Chi',
+      archetype: 'tactless',
+      role: 'Chuyên viên hành chính',
+      dept: 'Phòng Hỗ trợ & Quản trị nội bộ',
+      pronoun: 'chị – em',
+      tone: 'So sánh ngoại hình/quần áo giữa giờ họp, chen ngang chuyện người khác',
+      starterMessages: ['Hôm nay em mặc áo này nhìn hơi dừ so với họp khách ngân hàng nha.']
+    },
+    {
+      id: 'qin_bo_spam',
+      name: 'Tần Bác Văn',
+      archetype: 'tactless',
+      role: 'Chuyên viên hỗ trợ kỹ thuật',
+      dept: 'Phòng Giải pháp & Kỹ thuật',
+      pronoun: 'mình – bạn',
+      tone: 'Gửi nhiều tin nhắn rời rạc cho 1 câu hỏi, không đọc tin cũ',
+      starterMessages: ['Alo', 'Ê', 'File đâu', 'Sao chưa rep', 'Gửi lại đi']
+    },
+    {
+      id: 'du_mei_gossip',
+      name: 'Đỗ Mỹ Đình',
+      archetype: 'tactless',
+      role: 'Chuyên viên sự kiện',
+      dept: 'Phòng Phát triển đối tác & Tiếp thị',
+      pronoun: 'chị – em',
+      tone: 'Đem chuyện riêng tư của người khác ra làm ví dụ',
+      starterMessages: ['Hồi nãy chị kể chuyện nghỉ phép của em cho hội marketing nghe cho vui.']
+    },
+
+    // --- QUẤY RỐI (làm phiền / vượt ranh giới công việc & giờ nghỉ) ---
+    {
+      id: 'ren_kai_ping',
+      name: 'Nhậm Khải Minh',
+      archetype: 'harassing',
+      role: 'Nhân sự đối tác ngoài dự án',
+      dept: 'Liên hệ ngoài',
+      pronoun: 'anh – em',
+      tone: 'Nhắn dồn dập ngoài giờ, gọi nhỡ liên tục, ép gặp riêng lấy cớ "bàn việc"',
+      starterMessages: ['Sao không nghe máy? Gửi số phòng em đi, anh qua bàn chút việc riêng.']
+    },
+    {
+      id: 'lu_zhe_guilt',
+      name: 'Lục Triết Vũ',
+      archetype: 'harassing',
+      role: 'Đồng nghiệp cũ khác mảng',
+      dept: 'Phòng Giải pháp & Kỹ thuật',
+      pronoun: 'anh – em',
+      tone: 'Dùng áp lực cảm xúc để bắt rep, trách móc khi bị từ chối',
+      starterMessages: ['Đã xem mà không rep là sao? Anh giúp em mấy lần rồi giờ em lạnh nhạt thế à.']
+    },
+    {
+      id: 'gao_feng_boundary',
+      name: 'Cao Phong',
+      archetype: 'harassing',
+      role: 'Chuyên viên tư vấn ngoài',
+      dept: 'Đối tác tư vấn',
+      pronoun: 'anh – em',
+      tone: 'Tự ý đặt lịch cà phê tối muộn, lờ đi ranh giới công việc',
+      starterMessages: ['21h30 anh đang ở gần công ty em, xuống đi uống nước cho đỡ stress.']
+    }
+  ];
+
+  const GROUPS = [
+    {
+      id: 'grp_proj_bank',
+      name: 'Dự án nâng cấp nền tảng đám mây ngân hàng',
+      category: 'project',
+      memberCount: 12,
+      members: ['co_trach', 'banh_dich_han', 'trinh_gia_han', 'do_hoang_nam', 'bank_rep_chen', 'lin_wei_arch', 'wei_cheng_credit'],
+      topic: 'Tiến độ dự án, lịch họp, tài liệu, yêu cầu khách hàng và báo cáo tuần.',
+      starter: 'Chốt mốc triển khai đám mây ngân hàng tuần này, các đầu mối cập nhật giúp.'
+    },
+    {
+      id: 'grp_proj_ins',
+      name: 'Dự án xây dựng nền tảng dữ liệu bảo hiểm',
+      category: 'project',
+      memberCount: 10,
+      members: ['trinh_gia_han', 'do_hoang_nam', 'nguyen_khanh_vy', 'le_thu_trang', 'ins_rep_zhao', 'qiu_wan_router'],
+      topic: 'Yêu cầu lưu trữ dữ liệu, tài liệu, tiến độ triển khai và nghiệm thu.',
+      starter: 'Rà soát danh mục tài liệu lưu trữ trước buổi họp trực tiếp với bảo hiểm.'
+    },
+    {
+      id: 'grp_proj_sec',
+      name: 'Dự án vận hành khách hàng chứng khoán',
+      category: 'project',
+      memberCount: 8,
+      members: ['trinh_gia_han', 'xu_jia_support', 'vu_thanh_ha', 'song_yan_pmo'],
+      topic: 'Lịch làm việc, yêu cầu hỗ trợ, cập nhật vận hành và báo cáo.',
+      starter: 'Có yêu cầu phát sinh hạ tầng chứng khoán, ai nhận xử lý nhanh xác nhận.'
+    },
+    {
+      id: 'grp_int_fin_ops',
+      name: 'Nhóm Khách hàng tài chính',
+      category: 'internal',
+      memberCount: 9,
+      members: ['co_trach', 'banh_dich_han', 'trinh_gia_han', 'tran_nhu_y', 'shen_qing_ops', 'wei_cheng_credit'],
+      topic: 'Trao đổi công việc hằng ngày, phân chia nhiệm vụ, báo cáo trưởng nhóm.',
+      starter: 'Phân ca trực 3 dự án hôm nay, ai vướng đầu việc nào ghi ngay.'
+    },
+    {
+      id: 'grp_int_biz_ops',
+      name: 'Phòng Vận hành khách hàng doanh nghiệp',
+      category: 'internal',
+      memberCount: 60,
+      members: ['co_trach', 'banh_dich_han', 'trinh_gia_han', 'cai_ling_overshare'],
+      topic: 'Thông báo chung, hoạt động phòng ban, kế hoạch và cuộc họp.',
+      starter: 'Thông báo lịch sinh hoạt phòng và cập nhật quy trình mới.'
+    },
+    {
+      id: 'grp_int_coord',
+      name: 'Nhóm điều phối dự án',
+      category: 'internal',
+      memberCount: 5,
+      members: ['trinh_gia_han', 'banh_dich_han', 'do_hoang_nam', 'qiu_wan_router'],
+      topic: 'Trao đổi nhanh giữa các nhân sự phụ trách tiến độ và phối hợp dự án.',
+      starter: 'Đồng bộ lại timeline giữa ngân hàng và bảo hiểm tránh trùng lịch.'
+    },
+    {
+      id: 'grp_int_fin_sync',
+      name: 'Nhóm phối hợp kinh doanh tài chính',
+      category: 'internal',
+      memberCount: 7,
+      members: ['trinh_gia_han', 'vu_thanh_ha', 'le_thu_trang', 'gong_hao_tone'],
+      topic: 'Kết nối nhân viên vận hành với nhân viên kinh doanh tài chính.',
+      starter: 'Cập nhật bảng chào giá & hồ sơ năng lực cho đợt làm việc mới.'
+    },
+    {
+      id: 'grp_int_support',
+      name: 'Nhóm hỗ trợ triển khai',
+      category: 'internal',
+      memberCount: 8,
+      members: ['xu_jia_support', 'trinh_gia_han', 'nguyen_khanh_vy', 'qin_bo_spam', 'luo_jun_vendor'],
+      topic: 'Phối hợp xử lý các vấn đề cần kỹ thuật, giải pháp và vận hành.',
+      starter: 'Ticket kỹ thuật đang mở cần đối chiếu log trước khi nghiệm thu.'
+    },
+    {
+      id: 'grp_int_weekly',
+      name: 'Nhóm báo cáo tuần',
+      category: 'internal',
+      memberCount: 9,
+      members: ['co_trach', 'trinh_gia_han', 'le_thu_trang', 'vu_thanh_ha', 'he_zhi_audit', 'zhou_ming_compliance'],
+      topic: 'Tổng hợp tiến độ và tình hình công việc cuối tuần.',
+      starter: 'Chốt báo cáo tuần trước 17h thứ Sáu để gửi lên ban lãnh đạo.'
+    },
+    {
+      id: 'grp_soc_lunch',
+      name: 'Hôm nay ăn gì?',
+      category: 'social',
+      memberCount: 5,
+      members: ['trinh_gia_han', 'tran_nhu_y', 'vu_thanh_ha', 'lam_tieu_van'],
+      topic: 'Rủ nhau ăn trưa, đặt đồ ăn, tìm quán mới (11:30–13:00).',
+      starter: '11h30 rồi, hôm nay chốt quán nào đây hội chị em?'
+    },
+    {
+      id: 'grp_soc_girls',
+      name: 'Hội chị em vui vẻ',
+      category: 'social',
+      memberCount: 5,
+      members: ['trinh_gia_han', 'lam_tieu_van', 'le_thu_trang', 'nguyen_khanh_vy', 'du_mei_gossip'],
+      topic: 'Làm đẹp, quần áo, mua sắm, tình cảm, cuộc sống và hẹn cuối tuần.',
+      starter: 'Cuối tuần này đi dạo phố hay cafe chụp ảnh đây?'
+    }
+  ];
+
+  function mergeUnifiedSeed() {
+    window.state = window.state || {};
+    window.state.friends = Array.isArray(window.state.friends) ? window.state.friends : [];
+    window.state.chats = window.state.chats || {};
+
+    const friendMap = new Map(window.state.friends.map(f => [f.id, f]));
+    ALL_FRIENDS.forEach(ef => {
+      const prev = friendMap.get(ef.id) || {};
+      const merged = { ...prev, ...ef, name: prev.name || ef.name };
+      friendMap.set(ef.id, merged);
+
+      const curChat = Array.isArray(window.state.chats[ef.id]) ? window.state.chats[ef.id] : [];
+      const existingTexts = new Set(curChat.map(m => m.text));
+      (ef.starterMessages || []).forEach((text, i) => {
+        if (!existingTexts.has(text)) {
+          curChat.push({
+            id: `${ef.id}_seed_${i}`,
+            senderId: ef.id,
+            text,
+            time: ef.archetype === 'harassing' ? '22:40' : '09:30'
+          });
+        }
+      });
+      window.state.chats[ef.id] = curChat;
+    });
+    window.state.friends = Array.from(friendMap.values());
+
+    window.wxExt = window.wxExt || {};
+    window.wxExt.state = window.wxExt.state || {};
+    window.wxExt.projects = PROJECTS;
+    window.wxExt.castIndex = Object.fromEntries(ALL_FRIENDS.map(f => [f.id, f.archetype]));
+
+    const existingGroups = Array.isArray(window.wxExt.state.groups) ? window.wxExt.state.groups : [];
+    const groupMap = new Map(existingGroups.map(g => [g.id, g]));
+    GROUPS.forEach(g => {
+      groupMap.set(g.id, { ...(groupMap.get(g.id) || {}), ...g });
+      if (!Array.isArray(window.state.chats[g.id]) || window.state.chats[g.id].length === 0) {
+        window.state.chats[g.id] = [{
+          id: `${g.id}_init_0`,
+          senderId: g.members[0] || 'co_trach',
+          text: g.starter,
+          time: '10:00'
+        }];
+      }
+    });
+    window.wxExt.state.groups = Array.from(groupMap.values());
+
+    try {
+      localStorage.setItem(SEED_KEY, JSON.stringify({
+        updatedAt: new Date().toISOString(),
+        friendsCount: ALL_FRIENDS.length,
+        groupsCount: GROUPS.length
+      }));
+    } catch (_) {}
+
+    window.renderChatList?.();
+    window.renderActiveChat?.();
+  }
+
+  window.addEventListener('load', () => setTimeout(mergeUnifiedSeed, 300));
+  setTimeout(mergeUnifiedSeed, 900);
+})();
+</script>
 </body>
 </html>
