@@ -2223,5 +2223,424 @@ QUY TẮC BẮT BUỘC:
             updateBadges();
         };
     </script>
+    <script>
+        (() => {
+  const EXT_STORAGE_KEY = 'wx_ext_state_v1';
+  const DEFAULT_THEMES = {
+    default: { label: 'Mặc định', bg: '#f5f5f5', overlay: 0 },
+    messenger_sky: { label: 'Messenger Xanh', bg: 'linear-gradient(160deg, #e3f2fd 0%, #ede7f6 100%)', overlay: 0.12 },
+    ig_sunset: { label: 'IG Hoàng hôn', bg: 'linear-gradient(135deg, #ffe0e9 0%, #fff3cd 55%, #e0f7fa 100%)', overlay: 0.15 },
+    midnight: { label: 'Đêm muộn', bg: 'linear-gradient(180deg, #161b26 0%, #0f172a 100%)', overlay: 0.35, dark: true },
+    matcha: { label: 'Matcha dịu', bg: 'linear-gradient(145deg, #e8f5e9 0%, #f1f8e9 100%)', overlay: 0.1 }
+  };
+
+  const extState = Object.assign({
+    groups: [],          // { id, name, memberIds, avatar }
+    chatMeta: {},        // [chatId]: { nicknames: { [id]: string }, theme: string, bgImage: string, overlay: number, closed: boolean }
+    pendingReplies: [],  // { id, chatId, friendId, deliverAt, userMsg, isGroup }
+    fastTestMode: false
+  }, JSON.parse(localStorage.getItem(EXT_STORAGE_KEY) || '{}'));
+
+  const reactionPickerState = { openMsgId: null, chatId: null };
+  const pendingTimers = new Map();
+
+  function saveExtState() {
+    localStorage.setItem(EXT_STORAGE_KEY, JSON.stringify(extState));
+  }
+
+  function getChatMeta(chatId) {
+    if (!extState.chatMeta[chatId]) {
+      extState.chatMeta[chatId] = {
+        nicknames: {},
+        theme: 'default',
+        bgImage: '',
+        overlay: 0.15,
+        closed: false
+      };
+    }
+    return extState.chatMeta[chatId];
+  }
+
+  function getGroupById(chatId) {
+    return extState.groups.find(g => g.id === chatId) || null;
+  }
+
+  function getDisplayName(chatId, senderId, fallbackName) {
+    if (senderId === 'me') {
+      return getChatMeta(chatId).nicknames?.me || state?.user?.name || 'Tôi';
+    }
+    const nick = getChatMeta(chatId).nicknames?.[senderId];
+    if (nick) return nick;
+    const friend = (state?.friends || []).find(f => f.id === senderId);
+    return friend?.name || fallbackName || 'Bạn ảo';
+  }
+
+  function isFriendBusy(friend, now = new Date()) {
+    const cfg = friend?.busyConfig;
+    if (!cfg?.enabled) return { busy: false, reason: '' };
+    const hhmm = now.toTimeString().slice(0, 5);
+    const inRange = (cfg.windows || []).some(([start, end]) =>
+      start <= end ? (hhmm >= start && hhmm <= end) : (hhmm >= start || hhmm <= end)
+    );
+    return { busy: inRange, reason: cfg.reason || 'đang bận việc riêng' };
+  }
+
+  function computeReplyDelayMs(friend, busyInfo) {
+    if (extState.fastTestMode) return 2200 + Math.random() * 1500;
+    const baseSec = 60 + Math.random() * 60; // 1 - 2 phút
+    const mult = busyInfo.busy ? 1.5 : 1;
+    return Math.round(baseSec * mult * 1000);
+  }
+
+  function splitCasualMessages(text) {
+    const clean = (text || '').trim();
+    if (!clean) return [];
+    const parts = clean
+      .split(/\n{2,}|(?<=[.!?…])\s+(?=[A-ZÀ-Ỹa-zà-ỹ0-9])/)
+      .map(s => s.trim())
+      .filter(Boolean);
+    if (parts.length <= 1 && clean.length > 150) {
+      const cut = clean.slice(0, 130).lastIndexOf(' ');
+      if (cut > 35) return [clean.slice(0, cut).trim(), clean.slice(cut).trim()];
+    }
+    return parts.slice(0, 4);
+  }
+
+  function parseAiTurnPayload(rawText, fallbackText) {
+    const trimmed = (rawText || '').trim();
+    try {
+      const jsonMatch = trimmed.match(/\{[\s\S]*\}/);
+      if (jsonMatch) {
+        const parsed = JSON.parse(jsonMatch[0]);
+        return {
+          shouldReply: parsed.shouldReply !== false,
+          endConversation: Boolean(parsed.endConversation),
+          reactionOnUserMsg: parsed.reactionOnUserMsg || '',
+          messages: Array.isArray(parsed.messages)
+            ? parsed.messages.filter(Boolean).slice(0, 4)
+            : splitCasualMessages(parsed.reply || '')
+        };
+      }
+    } catch (_) {}
+
+    const lower = trimmed.toLowerCase();
+    if (lower === '[no_reply]' || lower === '[seen]') {
+      return { shouldReply: false, endConversation: true, reactionOnUserMsg: '👍', messages: [] };
+    }
+    return {
+      shouldReply: true,
+      endConversation: /ngủ ngon|bai nha|bye nha|rồi lát nói|bận rồi nha|hẹn hôm khác/i.test(trimmed),
+      reactionOnUserMsg: '',
+      messages: splitCasualMessages(trimmed || fallbackText)
+    };
+  }
+
+  function applyChatThemeToContainer() {
+    const container = document.getElementById('active-chat-messages') || document.querySelector('#view-chat main');
+    const chatId = window.activeChatId || state?.activeChatId;
+    if (!container || !chatId) return;
+
+    const meta = getChatMeta(chatId);
+    const theme = DEFAULT_THEMES[meta.theme] || DEFAULT_THEMES.default;
+
+    if (meta.bgImage) {
+      container.style.backgroundImage = `linear-gradient(rgba(255,255,255,${meta.overlay ?? 0.15}), rgba(255,255,255,${meta.overlay ?? 0.15})), url("${meta.bgImage}")`;
+      container.style.backgroundSize = 'cover';
+      container.style.backgroundPosition = 'center';
+    } else {
+      container.style.backgroundImage = theme.bg.startsWith('linear-gradient') ? theme.bg : 'none';
+      container.style.backgroundColor = theme.bg.startsWith('linear-gradient') ? 'transparent' : theme.bg;
+    }
+  }
+
+  function toggleMessageReaction(chatId, msgId, emoji) {
+    const list = state.chats[chatId] || [];
+    const msg = list.find(m => m.id === msgId);
+    if (!msg) return;
+    msg.reactions = msg.reactions || {};
+    const actor = 'me';
+    if (msg.reactions[actor] === emoji) {
+      delete msg.reactions[actor];
+    } else {
+      msg.reactions[actor] = emoji;
+    }
+    reactionPickerState.openMsgId = null;
+    if (typeof saveState === 'function') saveState();
+    if (typeof renderActiveChat === 'function') renderActiveChat();
+    enhanceChatBubbles();
+  }
+
+  function enhanceChatBubbles() {
+    const chatId = window.activeChatId || state?.activeChatId;
+    if (!chatId) return;
+    applyChatThemeToContainer();
+
+    const msgs = state.chats[chatId] || [];
+    const bubbles = document.querySelectorAll('#active-chat-messages [data-msg-id], .chat-message[data-msg-id]');
+    bubbles.forEach((el, idx) => {
+      const msg = msgs[idx] || msgs.find(m => m.id === el.dataset.msgId);
+      if (!msg || el.dataset.wxEnhanced === '1') return;
+      el.dataset.wxEnhanced = '1';
+      el.style.position = 'relative';
+
+      const emojis = ['❤️', '😂', '😮', '😢', '👍', '🔥'];
+      const bar = document.createElement('div');
+      bar.className = 'wx-reaction-bar';
+      bar.style.cssText = 'display:inline-flex;gap:4px;margin-top:4px;align-items:center;flex-wrap:wrap;';
+
+      const currentMap = msg.reactions || {};
+      const entries = Object.entries(currentMap);
+      if (entries.length) {
+        const pill = document.createElement('span');
+        pill.textContent = entries.map(([who, em]) => `${em}${who === 'me' ? '' : '·AI'}`).join(' ');
+        pill.style.cssText = 'font-size:12px;background:#fff;border:1px solid #e5e7eb;border-radius:999px;padding:1px 7px;box-shadow:0 1px 2px rgba(0,0,0,.06);';
+        bar.appendChild(pill);
+      }
+
+      const addBtn = document.createElement('button');
+      addBtn.type = 'button';
+      addBtn.textContent = '+😊';
+      addBtn.style.cssText = 'font-size:11px;opacity:.7;background:#f3f4f6;border:none;border-radius:999px;padding:2px 6px;cursor:pointer;';
+      addBtn.onclick = (e) => {
+        e.stopPropagation();
+        const picker = document.createElement('div');
+        picker.style.cssText = 'position:absolute;bottom:100%;left:0;background:#fff;border:1px solid #e5e7eb;border-radius:999px;padding:4px 8px;display:flex;gap:6px;box-shadow:0 6px 18px rgba(0,0,0,.14);z-index:40;';
+        emojis.forEach(em => {
+          const b = document.createElement('button');
+          b.type = 'button';
+          b.textContent = em;
+          b.style.cssText = 'background:none;border:none;cursor:pointer;font-size:15px;';
+          b.onclick = () => toggleMessageReaction(chatId, msg.id, em);
+          picker.appendChild(b);
+        });
+        el.querySelectorAll('.wx-picker-popup').forEach(p => p.remove());
+        picker.className = 'wx-picker-popup';
+        el.appendChild(picker);
+      };
+      bar.appendChild(addBtn);
+      el.appendChild(bar);
+    });
+  }
+
+  function createGroupChat(name, memberIds) {
+    const cleanName = (name || '').trim() || 'Nhóm mới';
+    const members = Array.from(new Set((memberIds || []).filter(Boolean)));
+    if (members.length < 2) return null;
+    const id = 'g_' + Date.now();
+    const group = { id, name: cleanName, memberIds: members };
+    extState.groups.push(group);
+    state.chats[id] = state.chats[id] || [];
+    getChatMeta(id);
+    saveExtState();
+    if (typeof saveState === 'function') saveState();
+    if (typeof renderChatList === 'function') renderChatList();
+    return group;
+  }
+
+  function pickGroupResponders(group, userMsg) {
+    const friends = (state.friends || []).filter(f => group.memberIds.includes(f.id));
+    if (!friends.length) return [];
+    const mentioned = friends.filter(f => userMsg && userMsg.toLowerCase().includes(f.name.toLowerCase()));
+    if (mentioned.length) return mentioned.slice(0, 2);
+    const shuffled = [...friends].sort(() => Math.random() - 0.5);
+    return shuffled.slice(0, Math.min(2, shuffled.length));
+  }
+
+  function shouldSkipReplyHeuristic(chatId, userMsg) {
+    const meta = getChatMeta(chatId);
+    const text = (userMsg || '').trim().toLowerCase();
+    const isClosing = /^(ok|oke|ờ|ừ|um|ừm|để đấy|bye|bai|ngủ đây|ngủ nha|hẹn mai|rồi nha|👍|❤️|😂)$/i.test(text);
+    if (meta.closed && isClosing) return true;
+    return isClosing && Math.random() < 0.55;
+  }
+
+  async function executePendingReply(job) {
+    const { chatId, friendId, userMsg, isGroup } = job;
+    const friend = (state.friends || []).find(f => f.id === friendId);
+    if (!friend) return;
+
+    const meta = getChatMeta(chatId);
+    const history = (state.chats[chatId] || []).slice(-12).map(m => {
+      const sender = getDisplayName(chatId, m.senderId, m.senderName);
+      const body = m.type === 'redpacket' ? `[Lì xì ${m.amount}]` : m.type === 'image' ? '[Ảnh]' : m.text;
+      return `${sender}: ${body}`;
+    }).join('\n');
+
+    const busyInfo = isFriendBusy(friend);
+    const group = isGroup ? getGroupById(chatId) : null;
+    const memberNames = group
+      ? group.memberIds.map(id => getDisplayName(chatId, id)).join(', ')
+      : '';
+
+    const systemPrompt = [
+      typeof getStrictSystemPrompt === 'function' ? getStrictSystemPrompt(friend) : `Bạn là ${friend.name}.`,
+      group ? `Đây là chat nhóm "${group.name}" gồm: ${memberNames}.` : '',
+      busyInfo.busy ? `Hiện tại bạn đang ${busyInfo.reason}, trả lời ngắn hoặc có thể khép lại cuộc trò chuyện.` : '',
+      'Hãy trả lời tự nhiên như tin nhắn đời thường. Biết lúc nào nên KẾT THÚC cuộc trò chuyện (khi người dùng chào tạm biệt, chốt xong việc, hoặc chỉ thả icon/ừ ngắn) bằng cách đặt shouldReply: false hoặc endConversation: true.',
+      'Chỉ trả về JSON hợp lệ theo mẫu: {"shouldReply":true,"endConversation":false,"reactionOnUserMsg":"❤️","messages":["tin 1","tin 2"]}'
+    ].filter(Boolean).join('\n');
+
+    const prompt = `Đoạn chat gần đây:\n${history}\nTin nhắn mới nhất: "${userMsg}"`;
+
+    let raw = '';
+    try {
+      raw = await callGeminiAPI(systemPrompt, prompt);
+    } catch (_) {
+      raw = '';
+    }
+
+    const payload = parseAiTurnPayload(raw, busyInfo.busy ? `Đang ${busyInfo.reason}, lát rep kỹ hơn nha.` : 'Ừa nè.');
+
+    // Gắn cảm xúc lên tin nhắn mới nhất của người dùng nếu AI chọn
+    const lastUserMsg = [...(state.chats[chatId] || [])].reverse().find(m => m.senderId === 'me');
+    if (lastUserMsg && payload.reactionOnUserMsg) {
+      lastUserMsg.reactions = lastUserMsg.reactions || {};
+      lastUserMsg.reactions[friend.id] = payload.reactionOnUserMsg;
+    }
+
+    if (!payload.shouldReply || !payload.messages.length) {
+      meta.closed = true;
+      typingFriendId = null;
+      saveExtState();
+      if (typeof saveState === 'function') saveState();
+      if (typeof renderChatList === 'function') renderChatList();
+      if (typeof renderActiveChat === 'function') renderActiveChat();
+      enhanceChatBubbles();
+      return;
+    }
+
+    meta.closed = payload.endConversation;
+    for (let i = 0; i < payload.messages.length; i++) {
+      if (i > 0) {
+        typingFriendId = friend.id;
+        if (typeof renderActiveChat === 'function') renderActiveChat();
+        await new Promise(r => setTimeout(r, 1500 + Math.random() * 2300));
+      }
+      state.chats[chatId].push({
+        id: 'm_' + Date.now() + '_' + i,
+        senderId: friend.id,
+        senderName: friend.name,
+        type: 'text',
+        text: payload.messages[i],
+        time: Date.now(),
+        reactions: {}
+      });
+      typingFriendId = null;
+      if (typeof saveState === 'function') saveState();
+      if (typeof renderChatList === 'function') renderChatList();
+      if (typeof renderActiveChat === 'function') renderActiveChat();
+      enhanceChatBubbles();
+    }
+    saveExtState();
+  }
+
+  function scheduleReply(chatId, friend, userMsg, isGroup = false) {
+    if (shouldSkipReplyHeuristic(chatId, userMsg)) {
+      const meta = getChatMeta(chatId);
+      meta.closed = true;
+      saveExtState();
+      return;
+    }
+
+    const busyInfo = isFriendBusy(friend);
+    const delayMs = computeReplyDelayMs(friend, busyInfo);
+    const job = {
+      id: 'job_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6),
+      chatId,
+      friendId: friend.id,
+      userMsg,
+      isGroup,
+      deliverAt: Date.now() + delayMs
+    };
+    extState.pendingReplies.push(job);
+    saveExtState();
+
+    typingFriendId = friend.id;
+    if (typeof renderChatList === 'function') renderChatList();
+    if (typeof renderActiveChat === 'function') renderActiveChat();
+
+    const timer = setTimeout(async () => {
+      pendingTimers.delete(job.id);
+      extState.pendingReplies = extState.pendingReplies.filter(j => j.id !== job.id);
+      saveExtState();
+      await executePendingReply(job);
+    }, delayMs);
+    pendingTimers.set(job.id, timer);
+  }
+
+  function restorePendingReplies() {
+    const now = Date.now();
+    const stillPending = [];
+    for (const job of extState.pendingReplies) {
+      const wait = Math.max(500, job.deliverAt - now);
+      if (wait > 24 * 60 * 60 * 1000) continue;
+      stillPending.push(job);
+      const timer = setTimeout(async () => {
+        pendingTimers.delete(job.id);
+        extState.pendingReplies = extState.pendingReplies.filter(j => j.id !== job.id);
+        saveExtState();
+        await executePendingReply(job);
+      }, wait);
+      pendingTimers.set(job.id, timer);
+    }
+    extState.pendingReplies = stillPending;
+    saveExtState();
+  }
+
+  // Ghi đè hàm requestAiChatReply gốc để áp dụng delay 1-2 phút, bận, ngắt tin & tự kết thúc
+  const originalRequestAiChatReply = window.requestAiChatReply;
+  window.requestAiChatReply = async function (friend, userMsg) {
+    const chatId = window.activeChatId || state?.activeChatId || friend?.id;
+    const group = getGroupById(chatId);
+    if (group) {
+      const responders = pickGroupResponders(group, userMsg);
+      responders.forEach((member, index) => {
+        setTimeout(() => scheduleReply(chatId, member, userMsg, true), index * 4500);
+      });
+      return;
+    }
+    if (!friend) return originalRequestAiChatReply?.(friend, userMsg);
+    scheduleReply(chatId, friend, userMsg, false);
+  };
+
+  // API tiện ích để gọi từ nút UI (Tạo nhóm, Biệt danh, Đổi nền, Test nhanh)
+  window.wxExt = {
+    createGroupChat,
+    getChatMeta,
+    setNickname(chatId, targetId, nickname) {
+      const meta = getChatMeta(chatId);
+      meta.nicknames[targetId] = (nickname || '').trim();
+      saveExtState();
+      if (typeof renderActiveChat === 'function') renderActiveChat();
+    },
+    setTheme(chatId, themeKey, bgImage = '', overlay = 0.15) {
+      const meta = getChatMeta(chatId);
+      meta.theme = themeKey;
+      meta.bgImage = bgImage;
+      meta.overlay = overlay;
+      saveExtState();
+      applyChatThemeToContainer();
+    },
+    toggleFastTestMode(enabled) {
+      extState.fastTestMode = Boolean(enabled);
+      saveExtState();
+    },
+    reopenConversation(chatId) {
+      getChatMeta(chatId).closed = false;
+      saveExtState();
+    },
+    themes: DEFAULT_THEMES,
+    state: extState
+  };
+
+  document.addEventListener('DOMContentLoaded', () => {
+    restorePendingReplies();
+    setTimeout(enhanceChatBubbles, 300);
+  });
+
+  const observer = new MutationObserver(() => enhanceChatBubbles());
+  observer.observe(document.body, { childList: true, subtree: true });
+})();
+    </script>
 </body>
 </html>
