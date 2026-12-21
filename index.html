@@ -2621,5 +2621,262 @@ function attachReactions() {
   setInterval(syncAllUI, 1200);
 })();
 </script>
+    <script>
+(() => {
+  const STICKERS = [
+    { label: 'Chào', emoji: '👋', bg: '#ecfdf5' },
+    { label: 'Tim', emoji: '💖', bg: '#fdf2f8' },
+    { label: 'Cười xỉu', emoji: '🤣', bg: '#fefce8' },
+    { label: 'Thở dài', emoji: '😮‍💨', bg: '#f3f4f6' },
+    { label: 'Cạn lời', emoji: '🫠', bg: '#eff6ff' },
+    { label: 'Ting ting', emoji: '🧋', bg: '#fff7ed' }
+  ];
+
+  const GIFS = [
+    { label: 'Cat Wave', url: 'https://media.giphy.com/media/13CoXDiaCcCoyk/giphy.gif' },
+    { label: 'Laugh', url: 'https://media.giphy.com/media/10JhviFuU2gWD6/giphy.gif' },
+    { label: 'Thumbs Up', url: 'https://media.giphy.com/media/111ebonMs90YLu/giphy.gif' },
+    { label: 'Heart', url: 'https://media.giphy.com/media/3o7abKhOpu0NwenH3O/giphy.gif' }
+  ];
+
+  const MEDIA_KEY = 'wx_custom_media_msgs_v1';
+  const mediaStore = JSON.parse(localStorage.getItem(MEDIA_KEY) || '{}');
+
+  function saveMediaStore() {
+    localStorage.setItem(MEDIA_KEY, JSON.stringify(mediaStore));
+  }
+
+  function getActiveChatKey() {
+    return window.activeChatId || window.state?.activeChatId || 'default_chat';
+  }
+
+  function isMineRow(row) {
+    if (row.className && /justify-end|flex-row-reverse|self-end/.test(row.className)) return true;
+    if (row.querySelector('[class*="justify-end"], [class*="flex-row-reverse"]')) return true;
+    const rect = row.getBoundingClientRect();
+    const avatar = row.querySelector('img, [class*="rounded-full"], [class*="w-8"], [class*="w-9"], [class*="w-10"]');
+    if (avatar && rect.width > 0) {
+      const aRect = avatar.getBoundingClientRect();
+      if (aRect.left > rect.left + rect.width * 0.65) return true;
+    }
+    return false;
+  }
+
+  function hideOwnReactions() {
+    document.querySelectorAll('.wx-react-bar').forEach(bar => {
+      const row = bar.parentElement;
+      if (!row) return;
+      if (isMineRow(row)) {
+        bar.remove();
+      }
+    });
+  }
+
+  function findChatContainer() {
+    const view = document.getElementById('view-chat') || document.body;
+    const candidates = Array.from(view.querySelectorAll('div, main, section'));
+    let best = null;
+    let bestScore = 0;
+
+    for (const el of candidates) {
+      if (el.id === 'wx-sticker-popover' || el.closest('#wx-sticker-popover')) continue;
+      const children = Array.from(el.children || []);
+      if (children.length < 1) continue;
+      const score = children.filter(ch => {
+        const r = ch.getBoundingClientRect();
+        const txt = (ch.innerText || '').trim();
+        return r.height >= 32 && r.width > 160 && !txt.includes('Nhập tin nhắn...');
+      }).length;
+      if (score > bestScore) {
+        bestScore = score;
+        best = el;
+      }
+    }
+    return best;
+  }
+
+  function renderStoredMediaMessages() {
+    const container = findChatContainer();
+    if (!container) return;
+
+    const chatKey = getActiveChatKey();
+    const list = mediaStore[chatKey] || [];
+    container.querySelectorAll('.wx-media-msg-row').forEach(n => n.remove());
+
+    list.forEach(item => {
+      const row = document.createElement('div');
+      row.className = 'wx-media-msg-row';
+      row.style.cssText = 'display:flex;justify-content:flex-end;align-items:flex-end;gap:8px;margin:8px 12px;';
+
+      const bubble = document.createElement('div');
+      bubble.style.cssText = 'max-width:240px;padding:6px;border-radius:10px;background:#95ec69;box-shadow:0 1px 2px rgba(0,0,0,.06);';
+
+      if (item.type === 'sticker') {
+        bubble.style.background = item.bg || '#fff';
+        bubble.style.border = '1px solid #e5e7eb';
+        bubble.innerHTML = `<div style="font-size:48px;line-height:1.1;text-align:center;padding:4px 10px;">${item.emoji}</div><div style="font-size:10px;color:#6b7280;text-align:center;">${item.label || 'Sticker'}</div>`;
+      } else {
+        bubble.innerHTML = `<img src="${item.url}" alt="GIF" style="display:block;max-width:220px;max-height:180px;border-radius:8px;object-fit:cover;" />`;
+      }
+
+      row.appendChild(bubble);
+      container.appendChild(row);
+    });
+  }
+
+  function sendSticker(st) {
+    const chatKey = getActiveChatKey();
+    mediaStore[chatKey] = mediaStore[chatKey] || [];
+    mediaStore[chatKey].push({ type: 'sticker', emoji: st.emoji, label: st.label, bg: st.bg, ts: Date.now() });
+    saveMediaStore();
+
+    if (window.state?.chats?.[chatKey]) {
+      window.state.chats[chatKey].push({
+        sender: 'me',
+        text: `[Sticker: ${st.emoji} ${st.label}]`,
+        time: new Date().toTimeString().slice(0, 5)
+      });
+      window.saveState?.();
+    }
+    renderStoredMediaMessages();
+    document.getElementById('wx-sticker-popover')?.remove();
+  }
+
+  function sendGif(url) {
+    const clean = (url || '').trim();
+    if (!clean) return;
+    const chatKey = getActiveChatKey();
+    mediaStore[chatKey] = mediaStore[chatKey] || [];
+    mediaStore[chatKey].push({ type: 'gif', url: clean, ts: Date.now() });
+    saveMediaStore();
+
+    if (window.state?.chats?.[chatKey]) {
+      window.state.chats[chatKey].push({
+        sender: 'me',
+        text: `[GIF] ${clean}`,
+        time: new Date().toTimeString().slice(0, 5)
+      });
+      window.saveState?.();
+    }
+    renderStoredMediaMessages();
+    document.getElementById('wx-sticker-popover')?.remove();
+  }
+
+  function openStickerGifPicker(anchorBtn) {
+    document.getElementById('wx-sticker-popover')?.remove();
+
+    const pop = document.createElement('div');
+    pop.id = 'wx-sticker-popover';
+    pop.style.cssText = 'position:fixed;width:320px;max-width:92vw;background:#fff;border:1px solid #d1d5db;border-radius:12px;box-shadow:0 12px 30px rgba(0,0,0,.18);padding:10px;z-index:9999;';
+
+    const rect = anchorBtn.getBoundingClientRect();
+    pop.style.left = Math.max(12, Math.min(rect.left, window.innerWidth - 336)) + 'px';
+    pop.style.bottom = (window.innerHeight - rect.top + 8) + 'px';
+
+    pop.innerHTML = `
+      <div style="display:flex;gap:6px;margin-bottom:8px;">
+        <button type="button" id="wx-tab-sticker" style="flex:1;padding:5px;border-radius:8px;border:1px solid #07c160;background:#e8f9f0;color:#065f46;font-size:12px;font-weight:600;cursor:pointer;">Sticker</button>
+        <button type="button" id="wx-tab-gif" style="flex:1;padding:5px;border-radius:8px;border:1px solid #e5e7eb;background:#f9fafb;color:#374151;font-size:12px;font-weight:600;cursor:pointer;">GIF</button>
+      </div>
+      <div id="wx-picker-body"></div>
+    `;
+
+    const body = pop.querySelector('#wx-picker-body');
+
+    const renderStickers = () => {
+      body.innerHTML = '<div style="display:grid;grid-template-columns:repeat(3,1fr);gap:6px;"></div>';
+      const grid = body.firstElementChild;
+      STICKERS.forEach(st => {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.style.cssText = `padding:8px 4px;border-radius:8px;border:1px solid #e5e7eb;background:${st.bg};cursor:pointer;display:flex;flex-direction:column;align-items:center;gap:2px;`;
+        btn.innerHTML = `<span style="font-size:26px;line-height:1;">${st.emoji}</span><span style="font-size:11px;color:#374151;">${st.label}</span>`;
+        btn.onclick = () => sendSticker(st);
+        grid.appendChild(btn);
+      });
+    };
+
+    const renderGifs = () => {
+      body.innerHTML = `
+        <div style="display:grid;grid-template-columns:repeat(2,1fr);gap:6px;margin-bottom:8px;"></div>
+        <div style="display:flex;gap:6px;">
+          <input id="wx-gif-url" type="text" placeholder="Dán link .gif..." style="flex:1;padding:6px 8px;border:1px solid #d1d5db;border-radius:8px;font-size:12px;" />
+          <button type="button" id="wx-gif-send" style="padding:6px 10px;border:none;border-radius:8px;background:#07c160;color:#fff;font-size:12px;font-weight:600;cursor:pointer;">Gửi</button>
+        </div>
+      `;
+      const grid = body.firstElementChild;
+      GIFS.forEach(g => {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.style.cssText = 'padding:2px;border-radius:8px;border:1px solid #e5e7eb;background:#f9fafb;cursor:pointer;overflow:hidden;';
+        btn.innerHTML = `<img src="${g.url}" alt="${g.label}" style="width:100%;height:74px;object-fit:cover;display:block;border-radius:6px;" />`;
+        btn.onclick = () => sendGif(g.url);
+        grid.appendChild(btn);
+      });
+      body.querySelector('#wx-gif-send').onclick = () => sendGif(body.querySelector('#wx-gif-url').value);
+    };
+
+    pop.querySelector('#wx-tab-sticker').onclick = () => {
+      renderStickers();
+    };
+    pop.querySelector('#wx-tab-gif').onclick = () => {
+      renderGifs();
+    };
+
+    renderStickers();
+    document.body.appendChild(pop);
+
+    setTimeout(() => {
+      const onDocClick = (e) => {
+        if (!pop.contains(e.target) && e.target !== anchorBtn) {
+          pop.remove();
+          document.removeEventListener('click', onDocClick);
+        }
+      };
+      document.addEventListener('click', onDocClick);
+    }, 0);
+  }
+
+  function injectStickerGifButton() {
+    if (document.getElementById('wx-sticker-gif-btn')) return;
+    const textarea = document.querySelector('textarea');
+    if (!textarea) return;
+    const composer = textarea.closest('div[class*="border-t"], section, form') || textarea.parentElement?.parentElement;
+    if (!composer) return;
+
+    const iconRow = Array.from(composer.querySelectorAll('div')).find(d => {
+      const btns = d.querySelectorAll('button');
+      return btns.length >= 2 && d.getBoundingClientRect().height < 56;
+    });
+    if (!iconRow) return;
+
+    const btn = document.createElement('button');
+    btn.id = 'wx-sticker-gif-btn';
+    btn.type = 'button';
+    btn.textContent = 'GIF';
+    btn.title = 'Gửi Sticker / GIF';
+    btn.style.cssText = 'padding:2px 8px;border-radius:6px;border:1px solid #d1d5db;background:#f9fafb;color:#374151;font-size:11px;font-weight:700;cursor:pointer;';
+    btn.onclick = (e) => {
+      e.stopPropagation();
+      openStickerGifPicker(btn);
+    };
+    iconRow.appendChild(btn);
+  }
+
+  function tick() {
+    hideOwnReactions();
+    injectStickerGifButton();
+    renderStoredMediaMessages();
+  }
+
+  const mo = new MutationObserver(() => {
+    clearTimeout(mo._t);
+    mo._t = setTimeout(tick, 150);
+  });
+  mo.observe(document.body, { childList: true, subtree: true });
+  window.addEventListener('load', () => setTimeout(tick, 300));
+  setInterval(tick, 1200);
+})();
+</script>
 </body>
 </html>
