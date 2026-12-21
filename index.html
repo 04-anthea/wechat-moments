@@ -1789,12 +1789,9 @@ QUY TẮC BẮT BUỘC:
 
             const history = (state.chats[friend.id] || []).slice(-10).map(m =>
                 `${m.senderId === 'me' ? state.user.name : friend.name}: ${m.type === 'redpacket' ? `[Gửi lì xì ${m.amount} kèm lời chúc: ${m.wish}]` : m.type === 'image' ? '[Gửi 1 bức ảnh]' : m.text}`
-            ).join('
-');
+            ).join('\n');
 
-            const prompt = `Dưới đây là đoạn chat gần đây:
-${history}
-Hãy trả lời tin nhắn mới nhất của ${state.user.name} một cách tự nhiên nhất.`;
+            const prompt = `Dưới đây là đoạn chat gần đây:\n${history}\nHãy trả lời tin nhắn mới nhất của ${state.user.name} một cách tự nhiên nhất.`;
 
             await new Promise(r => setTimeout(r, 900 + Math.random() * 1100));
             const replyText = await callGeminiAPI(getStrictSystemPrompt(friend), prompt);
