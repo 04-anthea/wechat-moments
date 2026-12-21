@@ -2594,10 +2594,9 @@ function attachReactions() {
           const rr = row.getBoundingClientRect();
           const ir = img.getBoundingClientRect();
           return ir.width > 0 && ir.left > rr.left + rr.width * 0.7;
-        });
+       }));
       if (isMine) return;
       bar.style.justifyContent = 'flex-start';
-      }
 
       // Hiệu ứng hover gọn giống Messenger/Instagram
       row.onmouseenter = () => { bar.style.opacity = '1'; };
