@@ -2528,8 +2528,7 @@ QUY TẮC BẮT BUỘC:
     }
     return best;
   }
-
-  function attachReactions() {
+function attachReactions() {
     const container = findChatMessagesContainer();
     if (!container) return;
 
@@ -2550,12 +2549,17 @@ QUY TẮC BẮT BUỘC:
 
       const bar = document.createElement('div');
       bar.className = 'wx-react-bar';
-      bar.style.cssText = 'display:flex;gap:4px;align-items:center;flex-wrap:wrap;margin-top:4px;padding:0 6px;';
+      bar.style.cssText =
+        'display:flex;gap:4px;align-items:center;flex-wrap:wrap;margin-top:6px;padding:0 6px;flex-basis:100%;width:100%;order:99;transition:opacity 0.18s ease;';
+
+      // Mờ đi khi chưa rê chuột & chưa có cảm xúc; rõ nét nếu đã có thả emoji
+      bar.style.opacity = currentList.length ? '1' : '0.15';
 
       if (currentList.length) {
         const pill = document.createElement('span');
         pill.textContent = currentList.join(' ');
-        pill.style.cssText = 'font-size:12px;background:#fff;border:1px solid #d1d5db;border-radius:999px;padding:1px 7px;';
+        pill.style.cssText =
+          'font-size:12px;background:#fff;border:1px solid #d1d5db;border-radius:999px;padding:1px 7px;box-shadow:0 1px 2px rgba(0,0,0,.06);';
         bar.appendChild(pill);
       }
 
@@ -2578,12 +2582,28 @@ QUY TẮC BẮT BUỘC:
         bar.appendChild(btn);
       });
 
-      const isMine = row.className.includes('justify-end') || row.querySelector('[class*="justify-end"]') !== null;
+      // Căn trái cho tin nhân vật, căn phải cho tin của bạn
+      const isMine =
+        row.className.includes('justify-end') ||
+        row.querySelector('[class*="justify-end"]') !== null;
       bar.style.justifyContent = isMine ? 'flex-end' : 'flex-start';
+
+      // Ép flex-row xuống dòng để thanh cảm xúc nằm hẳn bên dưới bong bóng
+      const rowDisplay = getComputedStyle(row).display;
+      if (rowDisplay.includes('flex') && !getComputedStyle(row).flexDirection.includes('column')) {
+        row.style.flexWrap = 'wrap';
+      }
+
+      // Hiệu ứng hover gọn giống Messenger/Instagram
+      row.onmouseenter = () => { bar.style.opacity = '1'; };
+      row.onmouseleave = () => {
+        const updatedList = reactStore[chatKey][msgKey] || [];
+        bar.style.opacity = updatedList.length ? '1' : '0.15';
+      };
+
       row.appendChild(bar);
     });
   }
-
   function syncAllUI() {
     removeLegacyToolbar();
     injectLeftSidebarGroupButton();
