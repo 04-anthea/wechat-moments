@@ -2442,7 +2442,7 @@ QUY TẮC BẮT BUỘC:
         <div style="width:38px;height:38px;border-radius:8px;background:#07c160;color:#fff;display:flex;align-items:center;justify-content:center;font-weight:700;font-size:13px;flex-shrink:0;">${g.memberIds.length}P</div>
         <div style="min-width:0;flex:1;">
           <div style="font-size:13px;font-weight:600;color:#111827;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${g.name}</div>
-          <div style="font-size:11px;color:#6b7280;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${<div style="font-size:11px;color:#6b7280;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${(lastMsg && typeof lastMsg.text === 'string' ? lastMsg.text : '') || 'Nhóm chat mới'}</div> || 'Nhóm chat mới'}</div>
+<div style="font-size:11px;color:#6b7280;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${String((lastMsg && lastMsg.text) || 'Nhóm chat mới').replace(/</g, '&lt;')}</div>
         </div>
       `;
       row.onclick = () => {
@@ -2761,8 +2761,7 @@ const isMine =
     const chatId = getActiveChatId();
     if (!chatId || !window.wxExt) return;
     document.getElementById('wx-style-modal')?.remove();
-
-    const meta = window.wxExt.getChatMeta(chatId);
+const meta = typeof window.wxExt?.getChatMeta === 'function' ? window.wxExt.getChatMeta(chatId) : {};
     const themes = window.wxExt.themes || {};
     const group = getGroupById(chatId);
     const friend = (window.state?.friends || []).find(f => f.id === chatId);
@@ -2815,7 +2814,7 @@ const isMine =
     if (!nameEl || !nameEl.parentElement) return;
 
     const chatId = getActiveChatId();
-    const meta = chatId && window.wxExt ? window.wxExt.getChatMeta(chatId) : null;
+const meta = chatId && typeof window.wxExt?.getChatMeta === 'function' ? window.wxExt.getChatMeta(chatId) : null;
     if (meta?.nicknames?.[chatId]) {
       nameEl.textContent = meta.nicknames[chatId];
     }
