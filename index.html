@@ -3622,5 +3622,105 @@ const meta = chatId && typeof window.wxExt?.getChatMeta === 'function' ? window.
   setTimeout(mergeUnifiedSeed, 900);
 })();
 </script>
+    <script>
+(() => {
+  const SIDEBAR_SELECTOR = '#view-chat .overflow-y-auto, #chat-list, [id*="chat-list"], .sidebar, .chat-sidebar';
+
+  function cleanSidebarReactions() {
+    document.querySelectorAll(SIDEBAR_SELECTOR).forEach((box) => {
+      box.querySelectorAll('.wx-react-bar').forEach((bar) => bar.remove());
+    });
+    // Phòng trường hợp class nằm ngay trong hàng chat ở cột trái
+    document.querySelectorAll('.wx-group-row .wx-react-bar, [data-chat-id] .wx-react-bar').forEach((bar) => {
+      bar.remove();
+    });
+  }
+
+  function injectSafeSidebarStyle() {
+    if (document.getElementById('wx-sidebar-fix-style')) return;
+    const style = document.createElement('style');
+    style.id = 'wx-sidebar-fix-style';
+    style.textContent = `
+      #view-chat .overflow-y-auto .wx-react-bar,
+      #chat-list .wx-react-bar,
+      [id*="chat-list"] .wx-react-bar,
+      .wx-group-row .wx-react-bar {
+        display: none !important;
+      }
+    `;
+    document.head.appendChild(style);
+  }
+
+  function getInitials(name) {
+    const clean = String(name || 'GP').trim();
+    const parts = clean.split(/\s+/).filter(Boolean);
+    if (parts.length >= 2) return (parts[0][0] + parts[parts.length - 1][0]).toUpperCase();
+    return clean.slice(0, 2).toUpperCase();
+  }
+
+  function fixGroupAvatarsAndClicks() {
+    document.querySelectorAll('.wx-group-row').forEach((row) => {
+      const titleEl = row.querySelector('div[style*="font-weight:600"]');
+      const avatarBox = row.querySelector('div[style*="width:38px"]');
+      if (titleEl && avatarBox && avatarBox.textContent.trim() === 'OP') {
+        avatarBox.textContent = getInitials(titleEl.textContent);
+      }
+    });
+  }
+
+  function openGroupChatFallback(groupId) {
+    if (!groupId) return;
+    window.activeChatId = groupId;
+    if (window.state) window.state.activeChatId = groupId;
+
+    const candidates = [
+      window.selectChat,
+      window.openChat,
+      window.switchChat,
+      window.setActiveChat,
+      window.renderActiveChat,
+      window.renderMessages,
+      window.renderChatList
+    ];
+    for (const fn of candidates) {
+      if (typeof fn === 'function') {
+        try { fn(groupId); } catch (_) {}
+      }
+    }
+
+    // Nếu app dùng DOM item có data-chat-id hoặc onclick cũ
+    const legacyItem = document.querySelector(`[data-chat-id="${groupId}"]:not(.wx-group-row)`);
+    if (legacyItem && typeof legacyItem.click === 'function') {
+      legacyItem.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    }
+
+    if (typeof window.syncAllUI === 'function') {
+      try { window.syncAllUI(); } catch (_) {}
+    }
+    cleanSidebarReactions();
+  }
+
+  // Bắt click trên hàng nhóm dự án (capture để chạy chắc chắn)
+  document.addEventListener('click', (e) => {
+    const row = e.target.closest('.wx-group-row');
+    if (!row) return;
+    const groupId = row.dataset.groupId || row.getAttribute('data-chat-id') || window.activeChatId;
+    if (groupId) {
+      setTimeout(() => openGroupChatFallback(groupId), 0);
+    }
+  }, true);
+
+  const runFix = () => {
+    injectSafeSidebarStyle();
+    cleanSidebarReactions();
+    fixGroupAvatarsAndClicks();
+  };
+
+  const observer = new MutationObserver(() => runFix());
+  observer.observe(document.documentElement, { childList: true, subtree: true });
+  window.addEventListener('DOMContentLoaded', runFix);
+  setTimeout(runFix, 300);
+})();
+</script>
 </body>
 </html>
