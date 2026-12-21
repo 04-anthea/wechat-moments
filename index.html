@@ -2621,7 +2621,7 @@ function attachReactions() {
   setInterval(syncAllUI, 1200);
 })();
 </script>
-    <script>
+<script>
 (() => {
   const STICKERS = [
     { label: 'Chào', emoji: '👋', bg: '#ecfdf5' },
@@ -2650,23 +2650,48 @@ function attachReactions() {
     return window.activeChatId || window.state?.activeChatId || 'default_chat';
   }
 
-  function isMineRow(row) {
-    if (row.className && /justify-end|flex-row-reverse|self-end/.test(row.className)) return true;
-    if (row.querySelector('[class*="justify-end"], [class*="flex-row-reverse"]')) return true;
-    const rect = row.getBoundingClientRect();
-    const avatar = row.querySelector('img, [class*="rounded-full"], [class*="w-8"], [class*="w-9"], [class*="w-10"]');
-    if (avatar && rect.width > 0) {
-      const aRect = avatar.getBoundingClientRect();
-      if (aRect.left > rect.left + rect.width * 0.65) return true;
+  // Nhận diện chuẩn tin nhắn của người dùng (bong bóng xanh / #95ec69 / #07c160 / nằm bên phải)
+  function isMineMessageRow(row) {
+    if (!row) return false;
+    const cls = (row.className || '') + ' ';
+    if (/justify-end|flex-row-reverse|self-end/.test(cls)) return true;
+
+    const nodes = [row, ...row.querySelectorAll('div, span, p')];
+    for (const el of nodes) {
+      const cs = getComputedStyle(el);
+      const bg = cs.backgroundColor || '';
+      if (
+        bg.includes('149, 236, 105') || // #95ec69
+        bg.includes('7, 193, 96') ||    // #07c160
+        bg.includes('169, 234, 122') ||
+        cs.justifyContent === 'flex-end' ||
+        cs.marginLeft === 'auto'
+      ) {
+        return true;
+      }
+    }
+
+    const r = row.getBoundingClientRect();
+    const avatar = row.querySelector('img');
+    if (avatar && r.width > 0) {
+      const ar = avatar.getBoundingClientRect();
+      if (ar.right > r.left + r.width * 0.82) return true;
     }
     return false;
   }
 
   function hideOwnReactions() {
     document.querySelectorAll('.wx-react-bar').forEach(bar => {
-      const row = bar.parentElement;
-      if (!row) return;
-      if (isMineRow(row)) {
+      const row = bar.closest('[data-msg-id]') || bar.parentElement;
+      if (row && isMineMessageRow(row)) {
+        bar.remove();
+      }
+    });
+
+    // Dự phòng: ẩn bar nếu nằm ngay dưới khối có nền xanh
+    document.querySelectorAll('.wx-react-bar').forEach(bar => {
+      const prev = bar.previousElementSibling;
+      if (prev && isMineMessageRow(prev)) {
         bar.remove();
       }
     });
@@ -2816,12 +2841,8 @@ function attachReactions() {
       body.querySelector('#wx-gif-send').onclick = () => sendGif(body.querySelector('#wx-gif-url').value);
     };
 
-    pop.querySelector('#wx-tab-sticker').onclick = () => {
-      renderStickers();
-    };
-    pop.querySelector('#wx-tab-gif').onclick = () => {
-      renderGifs();
-    };
+    pop.querySelector('#wx-tab-sticker').onclick = renderStickers;
+    pop.querySelector('#wx-tab-gif').onclick = renderGifs;
 
     renderStickers();
     document.body.appendChild(pop);
@@ -2839,28 +2860,42 @@ function attachReactions() {
 
   function injectStickerGifButton() {
     if (document.getElementById('wx-sticker-gif-btn')) return;
-    const textarea = document.querySelector('textarea');
-    if (!textarea) return;
-    const composer = textarea.closest('div[class*="border-t"], section, form') || textarea.parentElement?.parentElement;
-    if (!composer) return;
 
-    const iconRow = Array.from(composer.querySelectorAll('div')).find(d => {
-      const btns = d.querySelectorAll('button');
-      return btns.length >= 2 && d.getBoundingClientRect().height < 56;
-    });
-    if (!iconRow) return;
+    // Tìm nút "Gửi (Enter)" hoặc ô nhập có placeholder "Nhập tin nhắn..."
+    const sendBtn = Array.from(document.querySelectorAll('button')).find(b => /gửi/i.test((b.textContent || '').trim()));
+    const inputArea =
+      document.querySelector('textarea, [contenteditable="true"]') ||
+      Array.from(document.querySelectorAll('div, input')).find(el => (el.getAttribute('placeholder') || '').includes('Nhập tin nhắn'));
+
+    const root = sendBtn?.closest('div[class*="border-t"], section, form') || inputArea?.closest('div[class*="border-t"], section, form');
+    let iconRow = null;
+
+    if (root) {
+      iconRow = Array.from(root.querySelectorAll('div')).find(d => {
+        const r = d.getBoundingClientRect();
+        const btns = d.querySelectorAll('button, [role="button"], svg');
+        return r.height >= 24 && r.height <= 64 && r.width > 120 && btns.length >= 2 && !d.querySelector('textarea');
+      });
+    }
 
     const btn = document.createElement('button');
     btn.id = 'wx-sticker-gif-btn';
     btn.type = 'button';
     btn.textContent = 'GIF';
     btn.title = 'Gửi Sticker / GIF';
-    btn.style.cssText = 'padding:2px 8px;border-radius:6px;border:1px solid #d1d5db;background:#f9fafb;color:#374151;font-size:11px;font-weight:700;cursor:pointer;';
     btn.onclick = (e) => {
       e.stopPropagation();
       openStickerGifPicker(btn);
     };
-    iconRow.appendChild(btn);
+
+    if (iconRow) {
+      btn.style.cssText = 'padding:2px 8px;border-radius:6px;border:1px solid #d1d5db;background:#f9fafb;color:#374151;font-size:11px;font-weight:700;cursor:pointer;margin-left:6px;';
+      iconRow.appendChild(btn);
+    } else if (sendBtn?.parentElement) {
+      // Dự phòng chắc chắn hiện: đặt ngay cạnh nút Gửi (Enter)
+      btn.style.cssText = 'padding:6px 10px;border-radius:8px;border:1px solid #d1d5db;background:#f9fafb;color:#374151;font-size:12px;font-weight:700;cursor:pointer;margin-right:6px;';
+      sendBtn.parentElement.insertBefore(btn, sendBtn);
+    }
   }
 
   function tick() {
@@ -2875,7 +2910,7 @@ function attachReactions() {
   });
   mo.observe(document.body, { childList: true, subtree: true });
   window.addEventListener('load', () => setTimeout(tick, 300));
-  setInterval(tick, 1200);
+  setInterval(tick, 1000);
 })();
 </script>
 </body>
