@@ -2583,21 +2583,20 @@ function attachReactions() {
       });
 
       // Căn trái cho tin nhân vật; tin của bạn thì bỏ hẳn thanh reaction
-      const isMine =
-        row.className.includes('justify-end') ||
-        row.querySelector('[class*="justify-end"]') !== null ||
-        Array.from(row.querySelectorAll('div, span')).some(el => {
+const isMine =
+        Boolean(row.className && /justify-end|flex-row-reverse|self-end/.test(row.className)) ||
+        Boolean(row.querySelector('[class*="justify-end"]')) ||
+        Array.from(row.querySelectorAll('div, span')).some((el) => {
           const bg = getComputedStyle(el).backgroundColor;
           return bg.includes('149, 236, 105') || bg.includes('7, 193, 96') || bg.includes('169, 234, 122');
         }) ||
-        Array.from(row.querySelectorAll('img')).some(img => {
+        Array.from(row.querySelectorAll('img')).some((img) => {
           const rr = row.getBoundingClientRect();
           const ir = img.getBoundingClientRect();
           return ir.width > 0 && ir.left > rr.left + rr.width * 0.7;
-       }));
+        });
       if (isMine) return;
       bar.style.justifyContent = 'flex-start';
-
       // Hiệu ứng hover gọn giống Messenger/Instagram
       row.onmouseenter = () => { bar.style.opacity = '1'; };
       row.onmouseleave = () => {
