@@ -2642,5 +2642,141 @@ QUY TẮC BẮT BUỘC:
   observer.observe(document.body, { childList: true, subtree: true });
 })();
     </script>
+    <script>
+(() => {
+  const EMOJIS = ['❤️', '😂', '😮', '😢', '👍', '🔥'];
+
+  function ensureToolbar() {
+    // 1. Nút Tạo nhóm + Biệt danh/Nền trên header hoặc thanh chat
+    const chatHeader =
+      document.querySelector('#view-chat header') ||
+      document.querySelector('#view-chat .border-b') ||
+      document.querySelector('#view-chat');
+
+    if (chatHeader && !document.getElementById('wx-ext-toolbar')) {
+      const bar = document.createElement('div');
+      bar.id = 'wx-ext-toolbar';
+      bar.style.cssText = 'display:flex;gap:6px;flex-wrap:wrap;align-items:center;padding:6px 10px;background:#fff;border-bottom:1px solid #e5e7eb;font-size:12px;z-index:20;';
+
+      const btnGroup = document.createElement('button');
+      btnGroup.type = 'button';
+      btnGroup.textContent = '+ Tạo nhóm';
+      btnGroup.style.cssText = 'padding:4px 9px;border-radius:6px;background:#07c160;color:#fff;border:none;cursor:pointer;';
+      btnGroup.onclick = () => {
+        const friends = (window.state?.friends || []);
+        if (friends.length < 2) return alert('Cần ít nhất 2 bạn ảo để tạo nhóm.');
+        const name = prompt('Tên nhóm:', 'Hội trò chuyện');
+        if (!name) return;
+        const picked = prompt(
+          'Nhập ID thành viên cách nhau bởi dấu phẩy:\n' + friends.map(f => `${f.id} (${f.name})`).join('\n'),
+          friends.slice(0, 2).map(f => f.id).join(',')
+        );
+        if (!picked) return;
+        const ids = picked.split(',').map(s => s.trim()).filter(Boolean);
+        const g = window.wxExt?.createGroupChat?.(name, ids);
+        if (g) {
+          window.activeChatId = g.id;
+          if (window.state) window.state.activeChatId = g.id;
+          window.renderChatList?.();
+          window.renderActiveChat?.();
+          alert('Đã tạo nhóm: ' + g.name);
+        }
+      };
+
+      const btnMeta = document.createElement('button');
+      btnMeta.type = 'button';
+      btnMeta.textContent = 'Biệt danh & Nền';
+      btnMeta.style.cssText = 'padding:4px 9px;border-radius:6px;background:#f3f4f6;color:#111;border:1px solid #d1d5db;cursor:pointer;';
+      btnMeta.onclick = () => {
+        const chatId = window.activeChatId || window.state?.activeChatId;
+        if (!chatId || !window.wxExt) return;
+        const meta = window.wxExt.getChatMeta(chatId);
+        const nick = prompt('Biệt danh đối phương / nhóm (để trống nếu giữ nguyên):', meta.nicknames?.[chatId] || '');
+        if (nick !== null) window.wxExt.setNickname(chatId, chatId, nick);
+
+        const themeKeys = Object.keys(window.wxExt.themes || {});
+        const theme = prompt(`Chọn nền (${themeKeys.join(', ')}):`, meta.theme || 'default');
+        if (theme && themeKeys.includes(theme)) {
+          const bgUrl = prompt('Ảnh nền URL (hoặc để trống):', meta.bgImage || '') || '';
+          window.wxExt.setTheme(chatId, theme, bgUrl, 0.15);
+        }
+      };
+
+      const btnFast = document.createElement('button');
+      btnFast.type = 'button';
+      const syncFastLabel = () => {
+        const on = Boolean(window.wxExt?.state?.fastTestMode);
+        btnFast.textContent = on ? 'Rep nhanh: BẬT' : 'Rep trễ 1-2p';
+        btnFast.style.background = on ? '#fef3c7' : '#f9fafb';
+      };
+      syncFastLabel();
+      btnFast.style.cssText = 'padding:4px 9px;border-radius:6px;border:1px solid #d1d5db;cursor:pointer;';
+      btnFast.onclick = () => {
+        const next = !Boolean(window.wxExt?.state?.fastTestMode);
+        window.wxExt?.toggleFastTestMode?.(next);
+        syncFastLabel();
+      };
+
+      bar.append(btnGroup, btnMeta, btnFast);
+      chatHeader.prepend(bar);
+    }
+
+    // 2. Gắn thanh reaction trực tiếp lên mọi bong bóng tin nhắn trong #view-chat
+    const chatRoot = document.getElementById('view-chat');
+    const chatId = window.activeChatId || window.state?.activeChatId;
+    if (!chatRoot || !chatId || !window.state?.chats?.[chatId]) return;
+
+    const msgs = window.state.chats[chatId];
+    const candidates = chatRoot.querySelectorAll('[data-msg-id], .chat-bubble, .message-item, main .rounded-lg, main .rounded-2xl');
+
+    candidates.forEach((el, i) => {
+      if (el.closest('#wx-ext-toolbar') || el.querySelector('.wx-inline-react')) return;
+      if (el.offsetHeight < 24) return;
+      const msg = msgs[i] || msgs.find(m => m.id === el.dataset.msgId);
+      if (!msg) return;
+
+      const wrap = document.createElement('div');
+      wrap.className = 'wx-inline-react';
+      wrap.style.cssText = 'display:flex;gap:4px;align-items:center;flex-wrap:wrap;margin-top:4px;';
+
+      const map = msg.reactions || {};
+      const entries = Object.entries(map);
+      if (entries.length) {
+        const badge = document.createElement('span');
+        badge.textContent = entries.map(([k, v]) => `${v}${k === 'me' ? '' : '·AI'}`).join(' ');
+        badge.style.cssText = 'font-size:12px;background:#fff;border:1px solid #e5e7eb;border-radius:999px;padding:1px 7px;';
+        wrap.appendChild(badge);
+      }
+
+      EMOJIS.slice(0, 4).forEach(em => {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.textContent = em;
+        b.title = 'Bày tỏ cảm xúc';
+        b.style.cssText = 'font-size:12px;background:rgba(255,255,255,.85);border:1px solid #e5e7eb;border-radius:999px;padding:1px 5px;cursor:pointer;';
+        b.onclick = (e) => {
+          e.stopPropagation();
+          msg.reactions = msg.reactions || {};
+          if (msg.reactions.me === em) delete msg.reactions.me;
+          else msg.reactions.me = em;
+          window.saveState?.();
+          window.renderActiveChat?.();
+          setTimeout(ensureToolbar, 80);
+        };
+        wrap.appendChild(b);
+      });
+
+      el.appendChild(wrap);
+    });
+  }
+
+  const obs = new MutationObserver(() => {
+    clearTimeout(obs._t);
+    obs._t = setTimeout(ensureToolbar, 120);
+  });
+  obs.observe(document.body, { childList: true, subtree: true });
+  window.addEventListener('load', () => setTimeout(ensureToolbar, 300));
+})();
+</script>
 </body>
 </html>
