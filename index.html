@@ -2223,559 +2223,382 @@ QUY TẮC BẮT BUỘC:
             updateBadges();
         };
     </script>
-    <script>
-        (() => {
-  const EXT_STORAGE_KEY = 'wx_ext_state_v1';
-  const DEFAULT_THEMES = {
-    default: { label: 'Mặc định', bg: '#f5f5f5', overlay: 0 },
-    messenger_sky: { label: 'Messenger Xanh', bg: 'linear-gradient(160deg, #e3f2fd 0%, #ede7f6 100%)', overlay: 0.12 },
-    ig_sunset: { label: 'IG Hoàng hôn', bg: 'linear-gradient(135deg, #ffe0e9 0%, #fff3cd 55%, #e0f7fa 100%)', overlay: 0.15 },
-    midnight: { label: 'Đêm muộn', bg: 'linear-gradient(180deg, #161b26 0%, #0f172a 100%)', overlay: 0.35, dark: true },
-    matcha: { label: 'Matcha dịu', bg: 'linear-gradient(145deg, #e8f5e9 0%, #f1f8e9 100%)', overlay: 0.1 }
-  };
+<script>
+(() => {
+  const EMOJIS = ['❤️', '😂', '😮', '😢', '👍', '🔥'];
+  const REACT_KEY = 'wx_inline_reactions_v1';
+  const reactStore = JSON.parse(localStorage.getItem(REACT_KEY) || '{}');
+  let selectedGroupChatId = null;
 
-  const extState = Object.assign({
-    groups: [],          // { id, name, memberIds, avatar }
-    chatMeta: {},        // [chatId]: { nicknames: { [id]: string }, theme: string, bgImage: string, overlay: number, closed: boolean }
-    pendingReplies: [],  // { id, chatId, friendId, deliverAt, userMsg, isGroup }
-    fastTestMode: false
-  }, JSON.parse(localStorage.getItem(EXT_STORAGE_KEY) || '{}'));
-
-  const reactionPickerState = { openMsgId: null, chatId: null };
-  const pendingTimers = new Map();
-
-  function saveExtState() {
-    localStorage.setItem(EXT_STORAGE_KEY, JSON.stringify(extState));
+  function saveReactStore() {
+    localStorage.setItem(REACT_KEY, JSON.stringify(reactStore));
   }
 
-  function getChatMeta(chatId) {
-    if (!extState.chatMeta[chatId]) {
-      extState.chatMeta[chatId] = {
-        nicknames: {},
-        theme: 'default',
-        bgImage: '',
-        overlay: 0.15,
-        closed: false
-      };
-    }
-    return extState.chatMeta[chatId];
+  function removeLegacyToolbar() {
+    document.getElementById('wx-ext-toolbar')?.remove();
   }
 
-  function getGroupById(chatId) {
-    return extState.groups.find(g => g.id === chatId) || null;
+  function getActiveChatId() {
+    return selectedGroupChatId || window.activeChatId || window.state?.activeChatId || null;
   }
 
-  function getDisplayName(chatId, senderId, fallbackName) {
-    if (senderId === 'me') {
-      return getChatMeta(chatId).nicknames?.me || state?.user?.name || 'Tôi';
-    }
-    const nick = getChatMeta(chatId).nicknames?.[senderId];
-    if (nick) return nick;
-    const friend = (state?.friends || []).find(f => f.id === senderId);
-    return friend?.name || fallbackName || 'Bạn ảo';
+  function getGroupList() {
+    return window.wxExt?.state?.groups || [];
   }
 
-  function isFriendBusy(friend, now = new Date()) {
-    const cfg = friend?.busyConfig;
-    if (!cfg?.enabled) return { busy: false, reason: '' };
-    const hhmm = now.toTimeString().slice(0, 5);
-    const inRange = (cfg.windows || []).some(([start, end]) =>
-      start <= end ? (hhmm >= start && hhmm <= end) : (hhmm >= start || hhmm <= end)
-    );
-    return { busy: inRange, reason: cfg.reason || 'đang bận việc riêng' };
+  function getActiveGroup() {
+    const id = getActiveChatId();
+    return getGroupList().find(g => g.id === id) || null;
   }
 
-  function computeReplyDelayMs(friend, busyInfo) {
-    if (extState.fastTestMode) return 2200 + Math.random() * 1500;
-    const baseSec = 60 + Math.random() * 60; // 1 - 2 phút
-    const mult = busyInfo.busy ? 1.5 : 1;
-    return Math.round(baseSec * mult * 1000);
-  }
-
-  function splitCasualMessages(text) {
-    const clean = (text || '').trim();
-    if (!clean) return [];
-    const parts = clean
-      .split(/\n{2,}|(?<=[.!?…])\s+(?=[A-ZÀ-Ỹa-zà-ỹ0-9])/)
-      .map(s => s.trim())
-      .filter(Boolean);
-    if (parts.length <= 1 && clean.length > 150) {
-      const cut = clean.slice(0, 130).lastIndexOf(' ');
-      if (cut > 35) return [clean.slice(0, cut).trim(), clean.slice(cut).trim()];
-    }
-    return parts.slice(0, 4);
-  }
-
-  function parseAiTurnPayload(rawText, fallbackText) {
-    const trimmed = (rawText || '').trim();
-    try {
-      const jsonMatch = trimmed.match(/\{[\s\S]*\}/);
-      if (jsonMatch) {
-        const parsed = JSON.parse(jsonMatch[0]);
-        return {
-          shouldReply: parsed.shouldReply !== false,
-          endConversation: Boolean(parsed.endConversation),
-          reactionOnUserMsg: parsed.reactionOnUserMsg || '',
-          messages: Array.isArray(parsed.messages)
-            ? parsed.messages.filter(Boolean).slice(0, 4)
-            : splitCasualMessages(parsed.reply || '')
-        };
+  function findChatHeaderNameTarget() {
+    const view = document.getElementById('view-chat') || document.body;
+    const candidates = Array.from(view.querySelectorAll('header h1, header h2, header h3, header span, header div, .border-b h1, .border-b h2, .border-b span'));
+    for (const el of candidates) {
+      if (el.closest('#wx-inline-chat-controls') || el.closest('#wx-ext-toolbar')) continue;
+      const txt = (el.textContent || '').trim();
+      const rect = el.getBoundingClientRect();
+      if (!txt || txt.length > 40 || rect.width < 40 || rect.height < 16 || rect.height > 60) continue;
+      if (/nhấp nhẹ|đang trực tuyến|tìm kiếm|gửi/i.test(txt)) continue;
+      if (el.children.length === 0 || el.querySelector('span, strong')) {
+        return el;
       }
-    } catch (_) {}
-
-    const lower = trimmed.toLowerCase();
-    if (lower === '[no_reply]' || lower === '[seen]') {
-      return { shouldReply: false, endConversation: true, reactionOnUserMsg: '👍', messages: [] };
     }
-    return {
-      shouldReply: true,
-      endConversation: /ngủ ngon|bai nha|bye nha|rồi lát nói|bận rồi nha|hẹn hôm khác/i.test(trimmed),
-      reactionOnUserMsg: '',
-      messages: splitCasualMessages(trimmed || fallbackText)
+    return null;
+  }
+
+  function openGroupModal() {
+    document.getElementById('wx-group-modal')?.remove();
+    const friends = window.state?.friends || [];
+    if (friends.length < 2) {
+      alert('Cần ít nhất 2 nhân vật trong danh bạ để tạo nhóm.');
+      return;
+    }
+
+    const backdrop = document.createElement('div');
+    backdrop.id = 'wx-group-modal';
+    backdrop.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,.45);display:flex;align-items:center;justify-content:center;z-index:9999;padding:16px;';
+
+    const box = document.createElement('div');
+    box.style.cssText = 'width:100%;max-width:380px;background:#fff;border-radius:12px;padding:18px;box-shadow:0 16px 40px rgba(0,0,0,.22);font-family:inherit;';
+    box.innerHTML = `
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;">
+        <strong style="font-size:15px;color:#111827;">Tạo nhóm trò chuyện</strong>
+        <button type="button" id="wx-gm-close" style="background:none;border:none;font-size:18px;cursor:pointer;color:#6b7280;">×</button>
+      </div>
+      <label style="display:block;font-size:12px;color:#4b5563;margin-bottom:4px;">Tên nhóm</label>
+      <input id="wx-gm-name" type="text" placeholder="VD: Hội trà sữa chiều" style="width:100%;box-sizing:border-box;padding:8px 10px;border:1px solid #d1d5db;border-radius:8px;margin-bottom:12px;font-size:13px;" />
+      <div style="font-size:12px;color:#4b5563;margin-bottom:6px;">Chọn thành viên (ít nhất 2 người)</div>
+      <div id="wx-gm-list" style="max-height:220px;overflow:auto;border:1px solid #e5e7eb;border-radius:8px;padding:6px;display:flex;flex-direction:column;gap:4px;"></div>
+      <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:14px;">
+        <button type="button" id="wx-gm-cancel" style="padding:7px 12px;border-radius:8px;border:1px solid #d1d5db;background:#fff;color:#374151;cursor:pointer;font-size:13px;">Hủy</button>
+        <button type="button" id="wx-gm-submit" style="padding:7px 14px;border-radius:8px;border:none;background:#07c160;color:#fff;cursor:pointer;font-size:13px;font-weight:600;">Tạo nhóm</button>
+      </div>
+    `;
+
+    const listEl = box.querySelector('#wx-gm-list');
+    friends.forEach((f, idx) => {
+      const row = document.createElement('label');
+      row.style.cssText = 'display:flex;align-items:center;gap:8px;padding:6px 8px;border-radius:6px;cursor:pointer;font-size:13px;color:#111827;';
+      row.innerHTML = `
+        <input type="checkbox" value="${f.id}" ${idx < 2 ? 'checked' : ''} style="accent-color:#07c160;" />
+        <span>${f.name}</span>
+      `;
+      listEl.appendChild(row);
+    });
+
+    const close = () => backdrop.remove();
+    box.querySelector('#wx-gm-close').onclick = close;
+    box.querySelector('#wx-gm-cancel').onclick = close;
+    backdrop.onclick = (e) => { if (e.target === backdrop) close(); };
+
+    box.querySelector('#wx-gm-submit').onclick = () => {
+      const name = box.querySelector('#wx-gm-name').value.trim() || 'Nhóm mới';
+      const ids = Array.from(listEl.querySelectorAll('input:checked')).map(i => i.value);
+      if (ids.length < 2) {
+        alert('Hãy chọn ít nhất 2 người.');
+        return;
+      }
+      const group = window.wxExt?.createGroupChat?.(name, ids);
+      if (!group) {
+        alert('Không tạo được nhóm, kiểm tra lại mã mở rộng.');
+        return;
+      }
+      selectedGroupChatId = group.id;
+      window.activeChatId = group.id;
+      if (window.state) {
+        window.state.activeChatId = group.id;
+        window.state.chats[group.id] = window.state.chats[group.id] || [];
+      }
+      close();
+      renderGroupEntriesInSidebar();
+      window.renderChatList?.();
+      window.renderActiveChat?.();
+      syncAllUI();
     };
+
+    backdrop.appendChild(box);
+    document.body.appendChild(backdrop);
   }
 
-  function applyChatThemeToContainer() {
-    const container = document.getElementById('active-chat-messages') || document.querySelector('#view-chat main');
-    const chatId = window.activeChatId || state?.activeChatId;
-    if (!container || !chatId) return;
+  function openChatStyleModal() {
+    const chatId = getActiveChatId();
+    if (!chatId || !window.wxExt) return;
+    document.getElementById('wx-style-modal')?.remove();
 
-    const meta = getChatMeta(chatId);
-    const theme = DEFAULT_THEMES[meta.theme] || DEFAULT_THEMES.default;
+    const meta = window.wxExt.getChatMeta(chatId);
+    const themes = window.wxExt.themes || {};
+    const group = getGroupById(chatId);
+    const friend = (window.state?.friends || []).find(f => f.id === chatId);
+    const title = group ? group.name : (friend?.name || 'Cuộc trò chuyện');
 
-    if (meta.bgImage) {
-      container.style.backgroundImage = `linear-gradient(rgba(255,255,255,${meta.overlay ?? 0.15}), rgba(255,255,255,${meta.overlay ?? 0.15})), url("${meta.bgImage}")`;
-      container.style.backgroundSize = 'cover';
-      container.style.backgroundPosition = 'center';
+    const backdrop = document.createElement('div');
+    backdrop.id = 'wx-style-modal';
+    backdrop.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,.45);display:flex;align-items:center;justify-content:center;z-index:9999;padding:16px;';
+
+    const themeOptions = Object.entries(themes)
+      .map(([key, t]) => `<option value="${key}" ${meta.theme === key ? 'selected' : ''}>${t.label}</option>`)
+      .join('');
+
+    backdrop.innerHTML = `
+      <div style="width:100%;max-width:360px;background:#fff;border-radius:12px;padding:18px;box-shadow:0 16px 40px rgba(0,0,0,.22);">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;">
+          <strong style="font-size:15px;color:#111827;">Biệt danh & nền · ${title}</strong>
+          <button type="button" id="wx-sm-close" style="background:none;border:none;font-size:18px;cursor:pointer;color:#6b7280;">×</button>
+        </div>
+        <label style="display:block;font-size:12px;color:#4b5563;margin-bottom:4px;">Biệt danh hiển thị</label>
+        <input id="wx-sm-nick" type="text" value="${meta.nicknames?.[chatId] || ''}" placeholder="Để trống nếu dùng tên gốc" style="width:100%;box-sizing:border-box;padding:8px 10px;border:1px solid #d1d5db;border-radius:8px;margin-bottom:12px;font-size:13px;" />
+        <label style="display:block;font-size:12px;color:#4b5563;margin-bottom:4px;">Nền trò chuyện</label>
+        <select id="wx-sm-theme" style="width:100%;box-sizing:border-box;padding:8px 10px;border:1px solid #d1d5db;border-radius:8px;margin-bottom:12px;font-size:13px;">
+          ${themeOptions}
+        </select>
+        <label style="display:block;font-size:12px;color:#4b5563;margin-bottom:4px;">Ảnh nền tùy chọn (URL)</label>
+        <input id="wx-sm-bg" type="text" value="${meta.bgImage || ''}" placeholder="https://..." style="width:100%;box-sizing:border-box;padding:8px 10px;border:1px solid #d1d5db;border-radius:8px;margin-bottom:14px;font-size:13px;" />
+        <div style="display:flex;justify-content:flex-end;gap:8px;">
+          <button type="button" id="wx-sm-cancel" style="padding:7px 12px;border-radius:8px;border:1px solid #d1d5db;background:#fff;color:#374151;cursor:pointer;font-size:13px;">Hủy</button>
+          <button type="button" id="wx-sm-save" style="padding:7px 14px;border-radius:8px;border:none;background:#07c160;color:#fff;cursor:pointer;font-size:13px;font-weight:600;">Lưu</button>
+        </div>
+      </div>
+    `;
+
+    const close = () => backdrop.remove();
+    backdrop.querySelector('#wx-sm-close').onclick = close;
+    backdrop.querySelector('#wx-sm-cancel').onclick = close;
+    backdrop.onclick = (e) => { if (e.target === backdrop) close(); };
+
+    backdrop.querySelector('#wx-sm-save').onclick = () => {
+      const nick = backdrop.querySelector('#wx-sm-nick').value.trim();
+      const theme = backdrop.querySelector('#wx-sm-theme').value;
+      const bgUrl = backdrop.querySelector('#wx-sm-bg').value.trim();
+      window.wxExt.setNickname(chatId, chatId, nick);
+      window.wxExt.setTheme(chatId, theme, bgUrl, 0.15);
+      close();
+      syncAllUI();
+    };
+
+    document.body.appendChild(backdrop);
+  }
+
+  function getGroupById(id) {
+    return getGroupList().find(g => g.id === id) || null;
+  }
+
+  function injectLeftSidebarGroupButton() {
+    const nav = document.querySelector('nav') || document.querySelector('aside') || document.querySelector('.w-14, .w-16');
+    if (!nav || document.getElementById('wx-left-group-btn')) return;
+
+    const btn = document.createElement('button');
+    btn.id = 'wx-left-group-btn';
+    btn.type = 'button';
+    btn.title = 'Tạo nhóm trò chuyện';
+    btn.innerHTML = '👥';
+    btn.style.cssText = 'width:38px;height:38px;border-radius:10px;border:1px solid rgba(255,255,255,.16);background:rgba(255,255,255,.08);color:#fff;font-size:16px;cursor:pointer;display:flex;align-items:center;justify-content:center;margin:4px auto;';
+    btn.onclick = openGroupModal;
+
+    const bottomMenu = nav.querySelector('button:last-of-type');
+    if (bottomMenu && bottomMenu.parentElement) {
+      bottomMenu.parentElement.insertBefore(btn, bottomMenu);
     } else {
-      container.style.backgroundImage = theme.bg.startsWith('linear-gradient') ? theme.bg : 'none';
-      container.style.backgroundColor = theme.bg.startsWith('linear-gradient') ? 'transparent' : theme.bg;
+      nav.appendChild(btn);
     }
   }
 
-  function toggleMessageReaction(chatId, msgId, emoji) {
-    const list = state.chats[chatId] || [];
-    const msg = list.find(m => m.id === msgId);
-    if (!msg) return;
-    msg.reactions = msg.reactions || {};
-    const actor = 'me';
-    if (msg.reactions[actor] === emoji) {
-      delete msg.reactions[actor];
-    } else {
-      msg.reactions[actor] = emoji;
-    }
-    reactionPickerState.openMsgId = null;
-    if (typeof saveState === 'function') saveState();
-    if (typeof renderActiveChat === 'function') renderActiveChat();
-    enhanceChatBubbles();
+  function renderGroupEntriesInSidebar() {
+    const groups = getGroupList();
+    if (!groups.length) return;
+    const chatList = document.querySelector('#view-chat .overflow-y-auto, #chat-list, [id*="chat-list"]');
+    if (!chatList) return;
+
+    chatList.querySelectorAll('.wx-group-row').forEach(el => el.remove());
+    groups.forEach(g => {
+      const row = document.createElement('div');
+      row.className = 'wx-group-row';
+      const active = getActiveChatId() === g.id;
+      row.style.cssText = `display:flex;align-items:center;gap:10px;padding:10px 12px;cursor:pointer;border-bottom:1px solid #f3f4f6;background:${active ? '#e5e7eb' : '#fff'};`;
+      const lastMsg = (window.state?.chats?.[g.id] || []).slice(-1)[0];
+      row.innerHTML = `
+        <div style="width:38px;height:38px;border-radius:8px;background:#07c160;color:#fff;display:flex;align-items:center;justify-content:center;font-weight:700;font-size:13px;flex-shrink:0;">${g.memberIds.length}P</div>
+        <div style="min-width:0;flex:1;">
+          <div style="font-size:13px;font-weight:600;color:#111827;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${g.name}</div>
+          <div style="font-size:11px;color:#6b7280;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${lastMsg?.text || 'Nhóm chat mới'}</div>
+        </div>
+      `;
+      row.onclick = () => {
+        selectedGroupChatId = g.id;
+        window.activeChatId = g.id;
+        if (window.state) window.state.activeChatId = g.id;
+        window.renderChatList?.();
+        window.renderActiveChat?.();
+        syncAllUI();
+      };
+      chatList.prepend(row);
+    });
   }
 
-  function enhanceChatBubbles() {
-    const chatId = window.activeChatId || state?.activeChatId;
-    if (!chatId) return;
-    applyChatThemeToContainer();
+  function injectHeaderInlineControls() {
+    const nameEl = findChatHeaderNameTarget();
+    if (!nameEl || !nameEl.parentElement) return;
 
-    const msgs = state.chats[chatId] || [];
-    const bubbles = document.querySelectorAll('#active-chat-messages [data-msg-id], .chat-message[data-msg-id]');
-    bubbles.forEach((el, idx) => {
-      const msg = msgs[idx] || msgs.find(m => m.id === el.dataset.msgId);
-      if (!msg || el.dataset.wxEnhanced === '1') return;
-      el.dataset.wxEnhanced = '1';
-      el.style.position = 'relative';
+    const chatId = getActiveChatId();
+    const meta = chatId && window.wxExt ? window.wxExt.getChatMeta(chatId) : null;
+    if (meta?.nicknames?.[chatId]) {
+      nameEl.textContent = meta.nicknames[chatId];
+    }
 
-      const emojis = ['❤️', '😂', '😮', '😢', '👍', '🔥'];
+    let wrap = document.getElementById('wx-inline-chat-controls');
+    if (!wrap) {
+      wrap = document.createElement('span');
+      wrap.id = 'wx-inline-chat-controls';
+      wrap.style.cssText = 'display:inline-flex;align-items:center;gap:6px;margin-left:8px;vertical-align:middle;';
+
+      const btnStyle = document.createElement('button');
+      btnStyle.type = 'button';
+      btnStyle.textContent = 'Biệt danh & nền';
+      btnStyle.style.cssText = 'font-size:11px;padding:2px 8px;border-radius:999px;border:1px solid #d1d5db;background:#f9fafb;color:#374151;cursor:pointer;';
+      btnStyle.onclick = (e) => { e.stopPropagation(); openChatStyleModal(); };
+
+      const btnDelay = document.createElement('button');
+      btnDelay.id = 'wx-inline-delay-btn';
+      btnDelay.type = 'button';
+      btnDelay.style.cssText = 'font-size:11px;padding:2px 8px;border-radius:999px;border:1px solid #d1d5db;cursor:pointer;';
+      btnDelay.onclick = (e) => {
+        e.stopPropagation();
+        const next = !Boolean(window.wxExt?.state?.fastTestMode);
+        window.wxExt?.toggleFastTestMode?.(next);
+        syncDelayButtonLabel();
+      };
+
+      wrap.append(btnStyle, btnDelay);
+    }
+
+    if (nameEl.nextSibling !== wrap) {
+      nameEl.parentElement.insertBefore(wrap, nameEl.nextSibling);
+    }
+    syncDelayButtonLabel();
+  }
+
+  function syncDelayButtonLabel() {
+    const btn = document.getElementById('wx-inline-delay-btn');
+    if (!btn) return;
+    const fast = Boolean(window.wxExt?.state?.fastTestMode);
+    btn.textContent = fast ? 'Rep nhanh: BẬT' : 'Rep trễ 1-2p';
+    btn.style.background = fast ? '#fef3c7' : '#f9fafb';
+    btn.style.color = fast ? '#92400e' : '#374151';
+  }
+
+  function findChatMessagesContainer() {
+    const view = document.getElementById('view-chat') || document.body;
+    const candidates = Array.from(view.querySelectorAll('div, main, section'));
+    let best = null;
+    let bestScore = 0;
+
+    for (const el of candidates) {
+      if (el.id === 'wx-inline-chat-controls' || el.closest('#wx-inline-chat-controls')) continue;
+      const children = Array.from(el.children || []);
+      if (children.length < 2) continue;
+      const score = children.filter(ch => {
+        const r = ch.getBoundingClientRect();
+        const txt = (ch.innerText || '').trim();
+        return r.height >= 36 && r.width > 160 && txt.length > 0 && !txt.includes('Nhập tin nhắn...');
+      }).length;
+      if (score >= 2 && score > bestScore) {
+        bestScore = score;
+        best = el;
+      }
+    }
+    return best;
+  }
+
+  function attachReactions() {
+    const container = findChatMessagesContainer();
+    if (!container) return;
+
+    const chatKey = getActiveChatId() || 'default_chat';
+    reactStore[chatKey] = reactStore[chatKey] || {};
+
+    const rows = Array.from(container.children).filter(row => {
+      const r = row.getBoundingClientRect();
+      const txt = (row.innerText || '').trim();
+      return r.height >= 36 && r.width > 160 && txt.length > 0 && !txt.includes('Nhập tin nhắn...');
+    });
+
+    rows.forEach((row, idx) => {
+      if (row.querySelector('.wx-react-bar')) return;
+
+      const msgKey = row.dataset.msgId || `idx_${idx}`;
+      const currentList = reactStore[chatKey][msgKey] || [];
+
       const bar = document.createElement('div');
-      bar.className = 'wx-reaction-bar';
-      bar.style.cssText = 'display:inline-flex;gap:4px;margin-top:4px;align-items:center;flex-wrap:wrap;';
+      bar.className = 'wx-react-bar';
+      bar.style.cssText = 'display:flex;gap:4px;align-items:center;flex-wrap:wrap;margin-top:4px;padding:0 6px;';
 
-      const currentMap = msg.reactions || {};
-      const entries = Object.entries(currentMap);
-      if (entries.length) {
+      if (currentList.length) {
         const pill = document.createElement('span');
-        pill.textContent = entries.map(([who, em]) => `${em}${who === 'me' ? '' : '·AI'}`).join(' ');
-        pill.style.cssText = 'font-size:12px;background:#fff;border:1px solid #e5e7eb;border-radius:999px;padding:1px 7px;box-shadow:0 1px 2px rgba(0,0,0,.06);';
+        pill.textContent = currentList.join(' ');
+        pill.style.cssText = 'font-size:12px;background:#fff;border:1px solid #d1d5db;border-radius:999px;padding:1px 7px;';
         bar.appendChild(pill);
       }
 
-      const addBtn = document.createElement('button');
-      addBtn.type = 'button';
-      addBtn.textContent = '+😊';
-      addBtn.style.cssText = 'font-size:11px;opacity:.7;background:#f3f4f6;border:none;border-radius:999px;padding:2px 6px;cursor:pointer;';
-      addBtn.onclick = (e) => {
-        e.stopPropagation();
-        const picker = document.createElement('div');
-        picker.style.cssText = 'position:absolute;bottom:100%;left:0;background:#fff;border:1px solid #e5e7eb;border-radius:999px;padding:4px 8px;display:flex;gap:6px;box-shadow:0 6px 18px rgba(0,0,0,.14);z-index:40;';
-        emojis.forEach(em => {
-          const b = document.createElement('button');
-          b.type = 'button';
-          b.textContent = em;
-          b.style.cssText = 'background:none;border:none;cursor:pointer;font-size:15px;';
-          b.onclick = () => toggleMessageReaction(chatId, msg.id, em);
-          picker.appendChild(b);
-        });
-        el.querySelectorAll('.wx-picker-popup').forEach(p => p.remove());
-        picker.className = 'wx-picker-popup';
-        el.appendChild(picker);
-      };
-      bar.appendChild(addBtn);
-      el.appendChild(bar);
-    });
-  }
-
-  function createGroupChat(name, memberIds) {
-    const cleanName = (name || '').trim() || 'Nhóm mới';
-    const members = Array.from(new Set((memberIds || []).filter(Boolean)));
-    if (members.length < 2) return null;
-    const id = 'g_' + Date.now();
-    const group = { id, name: cleanName, memberIds: members };
-    extState.groups.push(group);
-    state.chats[id] = state.chats[id] || [];
-    getChatMeta(id);
-    saveExtState();
-    if (typeof saveState === 'function') saveState();
-    if (typeof renderChatList === 'function') renderChatList();
-    return group;
-  }
-
-  function pickGroupResponders(group, userMsg) {
-    const friends = (state.friends || []).filter(f => group.memberIds.includes(f.id));
-    if (!friends.length) return [];
-    const mentioned = friends.filter(f => userMsg && userMsg.toLowerCase().includes(f.name.toLowerCase()));
-    if (mentioned.length) return mentioned.slice(0, 2);
-    const shuffled = [...friends].sort(() => Math.random() - 0.5);
-    return shuffled.slice(0, Math.min(2, shuffled.length));
-  }
-
-  function shouldSkipReplyHeuristic(chatId, userMsg) {
-    const meta = getChatMeta(chatId);
-    const text = (userMsg || '').trim().toLowerCase();
-    const isClosing = /^(ok|oke|ờ|ừ|um|ừm|để đấy|bye|bai|ngủ đây|ngủ nha|hẹn mai|rồi nha|👍|❤️|😂)$/i.test(text);
-    if (meta.closed && isClosing) return true;
-    return isClosing && Math.random() < 0.55;
-  }
-
-  async function executePendingReply(job) {
-    const { chatId, friendId, userMsg, isGroup } = job;
-    const friend = (state.friends || []).find(f => f.id === friendId);
-    if (!friend) return;
-
-    const meta = getChatMeta(chatId);
-    const history = (state.chats[chatId] || []).slice(-12).map(m => {
-      const sender = getDisplayName(chatId, m.senderId, m.senderName);
-      const body = m.type === 'redpacket' ? `[Lì xì ${m.amount}]` : m.type === 'image' ? '[Ảnh]' : m.text;
-      return `${sender}: ${body}`;
-    }).join('\n');
-
-    const busyInfo = isFriendBusy(friend);
-    const group = isGroup ? getGroupById(chatId) : null;
-    const memberNames = group
-      ? group.memberIds.map(id => getDisplayName(chatId, id)).join(', ')
-      : '';
-
-    const systemPrompt = [
-      typeof getStrictSystemPrompt === 'function' ? getStrictSystemPrompt(friend) : `Bạn là ${friend.name}.`,
-      group ? `Đây là chat nhóm "${group.name}" gồm: ${memberNames}.` : '',
-      busyInfo.busy ? `Hiện tại bạn đang ${busyInfo.reason}, trả lời ngắn hoặc có thể khép lại cuộc trò chuyện.` : '',
-      'Hãy trả lời tự nhiên như tin nhắn đời thường. Biết lúc nào nên KẾT THÚC cuộc trò chuyện (khi người dùng chào tạm biệt, chốt xong việc, hoặc chỉ thả icon/ừ ngắn) bằng cách đặt shouldReply: false hoặc endConversation: true.',
-      'Chỉ trả về JSON hợp lệ theo mẫu: {"shouldReply":true,"endConversation":false,"reactionOnUserMsg":"❤️","messages":["tin 1","tin 2"]}'
-    ].filter(Boolean).join('\n');
-
-    const prompt = `Đoạn chat gần đây:\n${history}\nTin nhắn mới nhất: "${userMsg}"`;
-
-    let raw = '';
-    try {
-      raw = await callGeminiAPI(systemPrompt, prompt);
-    } catch (_) {
-      raw = '';
-    }
-
-    const payload = parseAiTurnPayload(raw, busyInfo.busy ? `Đang ${busyInfo.reason}, lát rep kỹ hơn nha.` : 'Ừa nè.');
-
-    // Gắn cảm xúc lên tin nhắn mới nhất của người dùng nếu AI chọn
-    const lastUserMsg = [...(state.chats[chatId] || [])].reverse().find(m => m.senderId === 'me');
-    if (lastUserMsg && payload.reactionOnUserMsg) {
-      lastUserMsg.reactions = lastUserMsg.reactions || {};
-      lastUserMsg.reactions[friend.id] = payload.reactionOnUserMsg;
-    }
-
-    if (!payload.shouldReply || !payload.messages.length) {
-      meta.closed = true;
-      typingFriendId = null;
-      saveExtState();
-      if (typeof saveState === 'function') saveState();
-      if (typeof renderChatList === 'function') renderChatList();
-      if (typeof renderActiveChat === 'function') renderActiveChat();
-      enhanceChatBubbles();
-      return;
-    }
-
-    meta.closed = payload.endConversation;
-    for (let i = 0; i < payload.messages.length; i++) {
-      if (i > 0) {
-        typingFriendId = friend.id;
-        if (typeof renderActiveChat === 'function') renderActiveChat();
-        await new Promise(r => setTimeout(r, 1500 + Math.random() * 2300));
-      }
-      state.chats[chatId].push({
-        id: 'm_' + Date.now() + '_' + i,
-        senderId: friend.id,
-        senderName: friend.name,
-        type: 'text',
-        text: payload.messages[i],
-        time: Date.now(),
-        reactions: {}
-      });
-      typingFriendId = null;
-      if (typeof saveState === 'function') saveState();
-      if (typeof renderChatList === 'function') renderChatList();
-      if (typeof renderActiveChat === 'function') renderActiveChat();
-      enhanceChatBubbles();
-    }
-    saveExtState();
-  }
-
-  function scheduleReply(chatId, friend, userMsg, isGroup = false) {
-    if (shouldSkipReplyHeuristic(chatId, userMsg)) {
-      const meta = getChatMeta(chatId);
-      meta.closed = true;
-      saveExtState();
-      return;
-    }
-
-    const busyInfo = isFriendBusy(friend);
-    const delayMs = computeReplyDelayMs(friend, busyInfo);
-    const job = {
-      id: 'job_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6),
-      chatId,
-      friendId: friend.id,
-      userMsg,
-      isGroup,
-      deliverAt: Date.now() + delayMs
-    };
-    extState.pendingReplies.push(job);
-    saveExtState();
-
-    typingFriendId = friend.id;
-    if (typeof renderChatList === 'function') renderChatList();
-    if (typeof renderActiveChat === 'function') renderActiveChat();
-
-    const timer = setTimeout(async () => {
-      pendingTimers.delete(job.id);
-      extState.pendingReplies = extState.pendingReplies.filter(j => j.id !== job.id);
-      saveExtState();
-      await executePendingReply(job);
-    }, delayMs);
-    pendingTimers.set(job.id, timer);
-  }
-
-  function restorePendingReplies() {
-    const now = Date.now();
-    const stillPending = [];
-    for (const job of extState.pendingReplies) {
-      const wait = Math.max(500, job.deliverAt - now);
-      if (wait > 24 * 60 * 60 * 1000) continue;
-      stillPending.push(job);
-      const timer = setTimeout(async () => {
-        pendingTimers.delete(job.id);
-        extState.pendingReplies = extState.pendingReplies.filter(j => j.id !== job.id);
-        saveExtState();
-        await executePendingReply(job);
-      }, wait);
-      pendingTimers.set(job.id, timer);
-    }
-    extState.pendingReplies = stillPending;
-    saveExtState();
-  }
-
-  // Ghi đè hàm requestAiChatReply gốc để áp dụng delay 1-2 phút, bận, ngắt tin & tự kết thúc
-  const originalRequestAiChatReply = window.requestAiChatReply;
-  window.requestAiChatReply = async function (friend, userMsg) {
-    const chatId = window.activeChatId || state?.activeChatId || friend?.id;
-    const group = getGroupById(chatId);
-    if (group) {
-      const responders = pickGroupResponders(group, userMsg);
-      responders.forEach((member, index) => {
-        setTimeout(() => scheduleReply(chatId, member, userMsg, true), index * 4500);
-      });
-      return;
-    }
-    if (!friend) return originalRequestAiChatReply?.(friend, userMsg);
-    scheduleReply(chatId, friend, userMsg, false);
-  };
-
-  // API tiện ích để gọi từ nút UI (Tạo nhóm, Biệt danh, Đổi nền, Test nhanh)
-  window.wxExt = {
-    createGroupChat,
-    getChatMeta,
-    setNickname(chatId, targetId, nickname) {
-      const meta = getChatMeta(chatId);
-      meta.nicknames[targetId] = (nickname || '').trim();
-      saveExtState();
-      if (typeof renderActiveChat === 'function') renderActiveChat();
-    },
-    setTheme(chatId, themeKey, bgImage = '', overlay = 0.15) {
-      const meta = getChatMeta(chatId);
-      meta.theme = themeKey;
-      meta.bgImage = bgImage;
-      meta.overlay = overlay;
-      saveExtState();
-      applyChatThemeToContainer();
-    },
-    toggleFastTestMode(enabled) {
-      extState.fastTestMode = Boolean(enabled);
-      saveExtState();
-    },
-    reopenConversation(chatId) {
-      getChatMeta(chatId).closed = false;
-      saveExtState();
-    },
-    themes: DEFAULT_THEMES,
-    state: extState
-  };
-
-  document.addEventListener('DOMContentLoaded', () => {
-    restorePendingReplies();
-    setTimeout(enhanceChatBubbles, 300);
-  });
-
-  const observer = new MutationObserver(() => enhanceChatBubbles());
-  observer.observe(document.body, { childList: true, subtree: true });
-})();
-    </script>
-    <script>
-(() => {
-  const EMOJIS = ['❤️', '😂', '😮', '😢', '👍', '🔥'];
-
-  function ensureToolbar() {
-    // 1. Nút Tạo nhóm + Biệt danh/Nền trên header hoặc thanh chat
-    const chatHeader =
-      document.querySelector('#view-chat header') ||
-      document.querySelector('#view-chat .border-b') ||
-      document.querySelector('#view-chat');
-
-    if (chatHeader && !document.getElementById('wx-ext-toolbar')) {
-      const bar = document.createElement('div');
-      bar.id = 'wx-ext-toolbar';
-      bar.style.cssText = 'display:flex;gap:6px;flex-wrap:wrap;align-items:center;padding:6px 10px;background:#fff;border-bottom:1px solid #e5e7eb;font-size:12px;z-index:20;';
-
-      const btnGroup = document.createElement('button');
-      btnGroup.type = 'button';
-      btnGroup.textContent = '+ Tạo nhóm';
-      btnGroup.style.cssText = 'padding:4px 9px;border-radius:6px;background:#07c160;color:#fff;border:none;cursor:pointer;';
-      btnGroup.onclick = () => {
-        const friends = (window.state?.friends || []);
-        if (friends.length < 2) return alert('Cần ít nhất 2 bạn ảo để tạo nhóm.');
-        const name = prompt('Tên nhóm:', 'Hội trò chuyện');
-        if (!name) return;
-        const picked = prompt(
-          'Nhập ID thành viên cách nhau bởi dấu phẩy:\n' + friends.map(f => `${f.id} (${f.name})`).join('\n'),
-          friends.slice(0, 2).map(f => f.id).join(',')
-        );
-        if (!picked) return;
-        const ids = picked.split(',').map(s => s.trim()).filter(Boolean);
-        const g = window.wxExt?.createGroupChat?.(name, ids);
-        if (g) {
-          window.activeChatId = g.id;
-          if (window.state) window.state.activeChatId = g.id;
-          window.renderChatList?.();
-          window.renderActiveChat?.();
-          alert('Đã tạo nhóm: ' + g.name);
-        }
-      };
-
-      const btnMeta = document.createElement('button');
-      btnMeta.type = 'button';
-      btnMeta.textContent = 'Biệt danh & Nền';
-      btnMeta.style.cssText = 'padding:4px 9px;border-radius:6px;background:#f3f4f6;color:#111;border:1px solid #d1d5db;cursor:pointer;';
-      btnMeta.onclick = () => {
-        const chatId = window.activeChatId || window.state?.activeChatId;
-        if (!chatId || !window.wxExt) return;
-        const meta = window.wxExt.getChatMeta(chatId);
-        const nick = prompt('Biệt danh đối phương / nhóm (để trống nếu giữ nguyên):', meta.nicknames?.[chatId] || '');
-        if (nick !== null) window.wxExt.setNickname(chatId, chatId, nick);
-
-        const themeKeys = Object.keys(window.wxExt.themes || {});
-        const theme = prompt(`Chọn nền (${themeKeys.join(', ')}):`, meta.theme || 'default');
-        if (theme && themeKeys.includes(theme)) {
-          const bgUrl = prompt('Ảnh nền URL (hoặc để trống):', meta.bgImage || '') || '';
-          window.wxExt.setTheme(chatId, theme, bgUrl, 0.15);
-        }
-      };
-
-      const btnFast = document.createElement('button');
-      btnFast.type = 'button';
-      const syncFastLabel = () => {
-        const on = Boolean(window.wxExt?.state?.fastTestMode);
-        btnFast.textContent = on ? 'Rep nhanh: BẬT' : 'Rep trễ 1-2p';
-        btnFast.style.background = on ? '#fef3c7' : '#f9fafb';
-      };
-      syncFastLabel();
-      btnFast.style.cssText = 'padding:4px 9px;border-radius:6px;border:1px solid #d1d5db;cursor:pointer;';
-      btnFast.onclick = () => {
-        const next = !Boolean(window.wxExt?.state?.fastTestMode);
-        window.wxExt?.toggleFastTestMode?.(next);
-        syncFastLabel();
-      };
-
-      bar.append(btnGroup, btnMeta, btnFast);
-      chatHeader.prepend(bar);
-    }
-
-    // 2. Gắn thanh reaction trực tiếp lên mọi bong bóng tin nhắn trong #view-chat
-    const chatRoot = document.getElementById('view-chat');
-    const chatId = window.activeChatId || window.state?.activeChatId;
-    if (!chatRoot || !chatId || !window.state?.chats?.[chatId]) return;
-
-    const msgs = window.state.chats[chatId];
-    const candidates = chatRoot.querySelectorAll('[data-msg-id], .chat-bubble, .message-item, main .rounded-lg, main .rounded-2xl');
-
-    candidates.forEach((el, i) => {
-      if (el.closest('#wx-ext-toolbar') || el.querySelector('.wx-inline-react')) return;
-      if (el.offsetHeight < 24) return;
-      const msg = msgs[i] || msgs.find(m => m.id === el.dataset.msgId);
-      if (!msg) return;
-
-      const wrap = document.createElement('div');
-      wrap.className = 'wx-inline-react';
-      wrap.style.cssText = 'display:flex;gap:4px;align-items:center;flex-wrap:wrap;margin-top:4px;';
-
-      const map = msg.reactions || {};
-      const entries = Object.entries(map);
-      if (entries.length) {
-        const badge = document.createElement('span');
-        badge.textContent = entries.map(([k, v]) => `${v}${k === 'me' ? '' : '·AI'}`).join(' ');
-        badge.style.cssText = 'font-size:12px;background:#fff;border:1px solid #e5e7eb;border-radius:999px;padding:1px 7px;';
-        wrap.appendChild(badge);
-      }
-
-      EMOJIS.slice(0, 4).forEach(em => {
-        const b = document.createElement('button');
-        b.type = 'button';
-        b.textContent = em;
-        b.title = 'Bày tỏ cảm xúc';
-        b.style.cssText = 'font-size:12px;background:rgba(255,255,255,.85);border:1px solid #e5e7eb;border-radius:999px;padding:1px 5px;cursor:pointer;';
-        b.onclick = (e) => {
+      EMOJIS.forEach(em => {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.textContent = em;
+        const active = currentList.includes(em);
+        btn.style.cssText = `font-size:12px;line-height:1;padding:2px 6px;border-radius:999px;cursor:pointer;border:1px solid ${active ? '#07c160' : '#e5e7eb'};background:${active ? '#e8f9f0' : 'rgba(255,255,255,.92)'};`;
+        btn.onclick = (e) => {
           e.stopPropagation();
-          msg.reactions = msg.reactions || {};
-          if (msg.reactions.me === em) delete msg.reactions.me;
-          else msg.reactions.me = em;
-          window.saveState?.();
-          window.renderActiveChat?.();
-          setTimeout(ensureToolbar, 80);
+          const set = new Set(reactStore[chatKey][msgKey] || []);
+          if (set.has(em)) set.delete(em);
+          else set.add(em);
+          reactStore[chatKey][msgKey] = Array.from(set);
+          saveReactStore();
+          container.querySelectorAll('.wx-react-bar').forEach(b => b.remove());
+          attachReactions();
         };
-        wrap.appendChild(b);
+        bar.appendChild(btn);
       });
 
-      el.appendChild(wrap);
+      const isMine = row.className.includes('justify-end') || row.querySelector('[class*="justify-end"]') !== null;
+      bar.style.justifyContent = isMine ? 'flex-end' : 'flex-start';
+      row.appendChild(bar);
     });
   }
 
-  const obs = new MutationObserver(() => {
-    clearTimeout(obs._t);
-    obs._t = setTimeout(ensureToolbar, 120);
+  function syncAllUI() {
+    removeLegacyToolbar();
+    injectLeftSidebarGroupButton();
+    renderGroupEntriesInSidebar();
+    injectHeaderInlineControls();
+    attachReactions();
+  }
+
+  const mo = new MutationObserver(() => {
+    clearTimeout(mo._t);
+    mo._t = setTimeout(syncAllUI, 120);
   });
-  obs.observe(document.body, { childList: true, subtree: true });
-  window.addEventListener('load', () => setTimeout(ensureToolbar, 300));
+  mo.observe(document.body, { childList: true, subtree: true });
+  window.addEventListener('load', () => setTimeout(syncAllUI, 250));
+  setInterval(syncAllUI, 1200);
 })();
 </script>
 </body>
